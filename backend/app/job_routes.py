@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from app import job_docs, jobs
+from app import job_apply, job_docs, jobs
 from app.chat import ask
 from app.job_agent import job_agent
 from app.schemas import ChatRequest
@@ -61,3 +61,27 @@ def job_agent_chat(req: ChatRequest):
 @router.get("/documents")
 def all_documents():
     return job_docs.list_docs()
+
+
+class GoalRequest(BaseModel):
+    goal: str = Field(min_length=3, max_length=1000)
+
+
+@router.get("/runs")
+def all_runs():
+    return job_apply.list_runs()
+
+
+@router.post("/runs", status_code=201)
+def new_run(req: GoalRequest):
+    return job_apply.run_applications(req.goal)
+
+
+@router.get("/runs/{run_id}")
+def one_run(run_id: int):
+    return job_apply.get_run(run_id)
+
+
+@router.post("/applications/{application_id}/approve")
+def approve_application(application_id: int):
+    return job_apply.approve(application_id)
