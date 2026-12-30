@@ -66,9 +66,10 @@ What LangChain replaced:
 
 What it did **not** replace: the prompt, the tools themselves, the SQL, the limits and the tests.
 
-**Middleware** is our own code around each model call and tool call. `Guard` does two things:
+**Middleware** is our own code around each model call and tool call. `Guard` does three things:
 
 - **Step limit.** After 8 rounds it sets `tool_choice="none"`, so the model must answer with what it has. Endless loops are impossible.
+- **No blank results.** LangChain turned an empty list into an empty text. The model thought the tool was broken and called it 8 times. Now it is told that the list is empty. Testing with an empty database found this.
 - **Useful errors.** Told "There is no question Q99", the model can correct itself. A crash would end the chat.
 
 `ChatOpenAI` uses OpenAI's **Responses API** here (`use_responses_api=True`). With your model, the older Chat Completions API refuses tools unless reasoning is switched off.

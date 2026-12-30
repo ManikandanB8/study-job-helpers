@@ -45,6 +45,12 @@ def test_errors_are_sent_to_the_model(monkeypatch, name, args, word):
     assert word in tool_outputs(fake.requests[1])[0]["error"] and result.steps[0]["ok"] is False
 
 
+def test_empty_list_is_not_sent_as_a_blank(client, monkeypatch):
+    fake = play(monkeypatch, calls(("list_notes", {})), text("You have no notes yet"))
+    client.post("/api/study/agent", json={"messages": HELLO})
+    assert "empty" in tool_outputs(fake.requests[1])[0]["result"]
+
+
 def test_step_limit_forces_an_answer(monkeypatch):
     fake = play(monkeypatch, *[calls(("double", {"n": 1}))] * 2, text("best I can do"))
     assert run_agent("x", HELLO, [double], max_steps=2).answer == "best I can do"

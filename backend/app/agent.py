@@ -50,10 +50,14 @@ class Guard(AgentMiddleware):
 
     def wrap_tool_call(self, request, handler):
         try:
-            return handler(request)
+            result = handler(request)
         except (ToolError, llm.AIReplyError) as e:
             call = request.tool_call
             return ToolMessage(f"Error: {e}", tool_call_id=call["id"], name=call["name"], status="error")
+        if isinstance(result, ToolMessage) and not result.text:
+            # LangChain sends an empty list as a blank text, which looks like a broken tool.
+            result = result.model_copy(update={"content": '{"result": "Nothing found. The list is empty."}'})
+        return result
 
 
 def _steps(messages: list) -> list[dict]:
