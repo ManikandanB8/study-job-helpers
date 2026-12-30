@@ -5,7 +5,7 @@ services:
     image: pgvector/pgvector:pg17
     environment:
       POSTGRES_USER: app
-      POSTGRES_PASSWORD: app_local_dev # local only
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env and set a password}
       POSTGRES_DB: helpers
     ports:
       - "127.0.0.1:5432:5432"
@@ -22,7 +22,7 @@ services:
     env_file: ./backend/.env # read when it starts, never copied into the image
     environment:
       # Inside Docker the database is called "db", not 127.0.0.1.
-      DATABASE_URL: postgresql://app:app_local_dev@db:5432/helpers
+      DATABASE_URL: postgresql://app:${POSTGRES_PASSWORD}@db:5432/helpers
       NOTES_INBOX: /srv/notes_inbox
     volumes:
       - ./backend/notes_inbox:/srv/notes_inbox

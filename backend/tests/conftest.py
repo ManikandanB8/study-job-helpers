@@ -7,7 +7,7 @@ import pytest
 from dotenv import load_dotenv
 
 load_dotenv()
-_dev = urlsplit(os.environ.get("DATABASE_URL", "postgresql://app:app_local_dev@127.0.0.1:5432/helpers"))
+_dev = urlsplit(os.environ["DATABASE_URL"])  # from backend/.env
 os.environ["DATABASE_URL"] = urlunsplit(_dev._replace(path="/helpers_test"))
 os.environ["OPENAI_API_KEY"] = "test-key-never-sent"
 os.environ["OPENAI_MODEL"] = "test-model"

@@ -6,7 +6,12 @@ Two apps in one project, each built in four stages from a simple chat to an agen
 
 You need Docker Desktop. All commands are for PowerShell, from the project root.
 
-**First time only:** copy `backend/.env.example` to `backend/.env`, then fill in `OPENAI_API_KEY` and `OPENAI_MODEL`. Never commit `.env`.
+**First time only:**
+
+1. Copy `.env.example` to `.env` and choose a `POSTGRES_PASSWORD` (letters and numbers only).
+2. Copy `backend/.env.example` to `backend/.env`. Fill in `OPENAI_API_KEY` and `OPENAI_MODEL`, and put the same password in `DATABASE_URL`.
+
+Never commit the `.env` files. Set the password before the first start: Postgres saves it in its data volume then, and changing `.env` later doesn't change it.
 
 ### Everything in Docker
 
@@ -120,4 +125,5 @@ flowchart TD
 | "The AI service failed" | see the terminal, or `docker compose logs api`. Often the key, the model name or the account balance |
 | Every request takes 2 extra seconds on Windows | use `127.0.0.1`, not `localhost`, in `DATABASE_URL` |
 | `--reload` hangs after a change | stop it with Ctrl+C and start it again |
+| "password authentication failed" | the passwords in the two `.env` files must match the one used at the first start |
 | A note is `failed` | read the reason in the log, then upload the file again |

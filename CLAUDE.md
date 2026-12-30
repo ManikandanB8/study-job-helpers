@@ -36,4 +36,4 @@ Claude may write all of the code, including the AI parts (OpenAI calls, prompts,
 - Back end tests: `cd backend; .\.venv\Scripts\python.exe -m pytest -q` (needs the database; uses its own `helpers_test` database)
 - Front end checks: `npm run build` and `npm run lint` in `frontend/`
 
-Secrets go in `backend/.env`, copied from `backend/.env.example`. Never commit `.env`.
+Secrets go in `.env` (database password for Docker) and `backend/.env` (OpenAI key, database address), each copied from its `.env.example`. Never commit them. This repo is meant to be public: no secrets or private data in any file.
