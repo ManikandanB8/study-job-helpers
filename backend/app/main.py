@@ -1,53 +1,44 @@
-from fastapi import FastAPI
-from dotenv import load_dotenv
-load_dotenv()
+import logging
+from contextlib import asynccontextmanager
 
-from fastapi import UploadFile, HTTPException
-from pydantic import ValidationError
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from openai import OpenAIError
-from app.notes import summarise_with_retry, NoteSummary
 
-MAX_BYTES = 100_000
+from app import study_routes
+from app.db import close_db, init_db
+from app.llm import AIReplyError
+from app.worker import start_worker
 
-from pydantic import BaseModel, Field
-from app.chat import ask
-
-from typing import Literal
-
-class Message(BaseModel):
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1)
-
-class ChatRequest(BaseModel):
-    messages: list[Message]
+log = logging.getLogger("uvicorn.error")
 
 
-app = FastAPI(title="Study & Job Helpers API")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    stop_worker = start_worker()
+    yield
+    stop_worker.set()
+    close_db()
+
+
+app = FastAPI(title="Study & Job Helpers API", lifespan=lifespan)
+app.include_router(study_routes.router)
+
+
+@app.exception_handler(OpenAIError)
+def openai_failed(request: Request, exc: OpenAIError):
+    # Log the real reason, but don't send it to the browser.
+    log.error("OpenAI error on %s: %s", request.url.path, exc)
+    return JSONResponse({"detail": "The AI service failed. Please try again."}, 502)
+
+
+@app.exception_handler(AIReplyError)
+def bad_ai_reply(request: Request, exc: AIReplyError):
+    log.error("Bad AI reply on %s: %s", request.url.path, exc)
+    return JSONResponse({"detail": f"{exc}. Please try again."}, 502)
 
 
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
-
-@app.post("/api/study/chat")
-def study_chat(req: ChatRequest):
-    return {"answer": ask([m.model_dump() for m in req.messages])}
-
-
-@app.post("/api/study/notes", response_model=NoteSummary)
-def upload_notes(file: UploadFile):
-    if not file.filename.endswith(".txt"):
-        raise HTTPException(400, "Please upload a .txt file")
-    data = file.file.read()
-    if len(data) > MAX_BYTES:
-        raise HTTPException(413, "File is too big")
-    text = data.decode("utf-8", errors="ignore").strip()
-    if not text:
-        raise HTTPException(400, "The file is empty")
-    try:
-        return summarise_with_retry(text)
-    except ValidationError:
-        raise HTTPException(502, "The AI reply wasn't in the right format. Please try again.")
-    except OpenAIError:
-        raise HTTPException(502, "The AI service failed. Please try again.")
-    

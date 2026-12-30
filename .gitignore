@@ -17,3 +17,7 @@ dist/
 Thumbs.db
 .idea/
 .vscode/
+
+# Note files waiting for the background job
+backend/notes_inbox/*
+!backend/notes_inbox/.gitkeep

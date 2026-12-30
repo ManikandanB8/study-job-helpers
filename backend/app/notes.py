@@ -1,8 +1,6 @@
-import os
-from openai import OpenAI
+from app import llm
 from pydantic import BaseModel, Field, model_validator, ValidationError
 
-client = OpenAI()
 
 class QuizQuestion(BaseModel):
     question: str
@@ -21,17 +19,16 @@ class NoteSummary(BaseModel):
     quiz: list[QuizQuestion] = Field(min_length=3, max_length=3)
 
 
-
 PROMPT = """You turn study notes into a summary and a quiz.
 Reply with JSON only, in this shape:
 {"summary": "...", "key_points": ["..."], "quiz": [{"question": "...", "options": ["...", "...", "...", "..."], "answer": "..."}]}
 Write 3 to 5 key points and 3 quiz questions. Use only facts from the notes."""
 
 def summarise_notes(text: str) -> NoteSummary:
-    response = client.chat.completions.create(
-        model=os.environ["OPENAI_MODEL"],
+    response = llm.client.chat.completions.create(
+        model=llm.model_name(),
         response_format={"type": "json_object"},
-        messages=[ 
+        messages=[
             {"role": "system", "content": PROMPT},
             {"role": "user", "content": text},
         ],
