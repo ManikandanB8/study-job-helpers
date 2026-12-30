@@ -1,20 +1,15 @@
 # Study & Job Helpers
 
-Two learning apps, a study helper and a job search helper, that Mani is building to learn AI development.
+Two learning apps, a study helper and a job search helper, that Mani uses to learn AI development.
 
-## The rule: Mani writes the AI parts himself
+## How we work
 
-Mani writes all of these:
+Claude may write all of the code, including the AI parts (OpenAI calls, prompts, chat history, function calling and the agent loop).
 
-- OpenAI calls
-- Prompts
-- Chat history
-- Function calling
-- The agent loop
-
-For those parts, Claude explains each step and reviews Mani's code. Claude does not write them for him.
-
-Claude may do setup, config and CSS.
+- Build stage by stage. Test each step and commit it with a clear message.
+- Keep `docs/` up to date: one file per stage per app, with interview questions and answers. Mani learns from these, so explain why, not only what.
+- The job search helper only uses data Mani pastes or uploads. Never scrape job sites, and never send an application.
+- Don't deploy anywhere unless Mani asks.
 
 ## Stages
 
@@ -28,15 +23,16 @@ Claude may do setup, config and CSS.
 - Front end: React + TypeScript with Vite (`frontend/`)
 - Back end: Python FastAPI (`backend/`)
 - AI: OpenAI API with plain function calling
-- Database: Postgres + pgvector (the image includes pgvector; the extension is not enabled yet)
+- Database: Postgres + pgvector (tables are created from `backend/app/schema.sql` at startup)
 - Docker for the local database
 - Hosting, later: a Hostinger VPS
 
 ## Commands (PowerShell, from the project root)
 
-- Database: `docker compose up -d`
+- Database only: `docker compose up -d db`
 - Back end: `cd backend; .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload`
 - Front end: `cd frontend; npm run dev`
+- Back end tests: `cd backend; .\.venv\Scripts\python.exe -m pytest -q` (needs the database; uses its own `helpers_test` database)
 - Front end checks: `npm run build` and `npm run lint` in `frontend/`
 
 Secrets go in `backend/.env`, copied from `backend/.env.example`. Never commit `.env`.
