@@ -47,3 +47,29 @@ CREATE TABLE IF NOT EXISTS quiz_answers (
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS quiz_answers_question_idx ON quiz_answers (question_id);
+
+-- Study helper, stage 4: plans that adjust to the student
+CREATE TABLE IF NOT EXISTS study_plans (
+    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    goal       text NOT NULL,
+    test_date  date,
+    status     text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'complete', 'stopped')),
+    rounds     int NOT NULL DEFAULT 0,
+    coach_note text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS plan_topics (
+    id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    plan_id bigint NOT NULL REFERENCES study_plans ON DELETE CASCADE,
+    name    text NOT NULL,
+    why     text NOT NULL,
+    lesson  text,
+    mastery real,  -- share of right answers in the latest quiz, 0 to 1
+    status  text NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'weak', 'mastered', 'skipped'))
+);
+
+ALTER TABLE quiz_questions
+    ADD COLUMN IF NOT EXISTS plan_topic_id bigint REFERENCES plan_topics ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS quiz_questions_plan_topic_idx ON quiz_questions (plan_topic_id);
+

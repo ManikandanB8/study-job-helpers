@@ -80,7 +80,9 @@ def check_answer(question_id: int, given: str) -> dict | None:
     """Grade in code, not with AI: the right answer is already saved. None = unknown question."""
     with connect() as conn:
         q = conn.execute(
-            "SELECT question, options, answer FROM quiz_questions WHERE id = %s", (question_id,)
+            # Plan quizzes are graded as a whole round, in study_planner.
+            "SELECT question, options, answer FROM quiz_questions WHERE id = %s AND plan_topic_id IS NULL",
+            (question_id,),
         ).fetchone()
         if q is None:
             return None

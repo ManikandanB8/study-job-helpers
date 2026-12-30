@@ -67,12 +67,12 @@ def split_into_chunks(text: str) -> list[str]:
     return chunks
 
 
-def save_questions(conn, questions: list[QuizQuestion], *, note_id=None, topic=None) -> list[int]:
+def save_questions(conn, questions: list[QuizQuestion], *, note_id=None, topic=None, plan_topic_id=None) -> list[int]:
     return [
         conn.execute(
-            """INSERT INTO quiz_questions (note_id, topic, question, options, answer)
-               VALUES (%s, %s, %s, %s, %s) RETURNING id""",
-            (note_id, topic, q.question, Jsonb(q.options), q.answer),
+            """INSERT INTO quiz_questions (note_id, topic, plan_topic_id, question, options, answer)
+               VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+            (note_id, topic, plan_topic_id, q.question, Jsonb(q.options), q.answer),
         ).fetchone()["id"]
         for q in questions
     ]

@@ -8,6 +8,7 @@ from openai import OpenAIError
 from app import study_routes
 from app.db import close_db, init_db
 from app.llm import AIReplyError
+from app.study_planner import PlanError
 from app.worker import start_worker
 
 log = logging.getLogger("uvicorn.error")
@@ -37,6 +38,11 @@ def openai_failed(request: Request, exc: OpenAIError):
 def bad_ai_reply(request: Request, exc: AIReplyError):
     log.error("Bad AI reply on %s: %s", request.url.path, exc)
     return JSONResponse({"detail": f"{exc}. Please try again."}, 502)
+
+
+@app.exception_handler(PlanError)
+def user_problem(request: Request, exc: Exception):
+    return JSONResponse({"detail": str(exc)}, 400)
 
 
 @app.get("/health")
