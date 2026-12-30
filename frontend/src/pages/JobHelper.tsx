@@ -1,5 +1,6 @@
 import Chat from '../components/Chat'
 import Tabs from '../components/Tabs'
+import JobAgent from './job/JobAgent'
 import Jobs from './job/Jobs'
 
 export default function JobHelper() {
@@ -10,6 +11,7 @@ export default function JobHelper() {
         tabs={[
           { name: 'Chat', content: <Chat endpoint="/api/job/chat" placeholder="Ask about resumes, interviews or applications" /> },
           { name: 'Jobs and resume', content: <Jobs /> },
+          { name: 'Job agent', content: <JobAgent /> },
         ]}
       />
     </>

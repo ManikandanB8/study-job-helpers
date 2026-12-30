@@ -102,3 +102,30 @@ CREATE TABLE IF NOT EXISTS job_matches (
     PRIMARY KEY (job_id, resume_id)
 );
 
+-- Job helper, stages 3 and 4: drafted documents and prepared applications
+CREATE TABLE IF NOT EXISTS application_runs (
+    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    goal       text NOT NULL,
+    summary    text NOT NULL DEFAULT '',
+    steps      jsonb NOT NULL DEFAULT '[]',
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS applications (
+    id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    run_id  bigint NOT NULL REFERENCES application_runs ON DELETE CASCADE,
+    job_id  bigint NOT NULL REFERENCES jobs ON DELETE CASCADE,
+    score   int NOT NULL,
+    status  text NOT NULL CHECK (status IN ('ready', 'needs_attention', 'approved')),
+    reviews jsonb NOT NULL,
+    UNIQUE (run_id, job_id)
+);
+
+CREATE TABLE IF NOT EXISTS documents (
+    id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    job_id         bigint NOT NULL REFERENCES jobs ON DELETE CASCADE,
+    application_id bigint REFERENCES applications ON DELETE CASCADE,
+    kind           text NOT NULL CHECK (kind IN ('resume', 'cover_letter')),
+    content        text NOT NULL,
+    created_at     timestamptz NOT NULL DEFAULT now()
+);

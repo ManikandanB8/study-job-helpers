@@ -1,8 +1,9 @@
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from app import jobs
+from app import job_docs, jobs
 from app.chat import ask
+from app.job_agent import job_agent
 from app.schemas import ChatRequest
 
 router = APIRouter(prefix="/api/job", tags=["job"])
@@ -50,3 +51,13 @@ def remove_job(job_id: int):
 @router.post("/jobs/{job_id}/match")
 def match(job_id: int):
     return jobs.match_job(job_id)
+
+
+@router.post("/agent")
+def job_agent_chat(req: ChatRequest):
+    return job_agent(req.history())
+
+
+@router.get("/documents")
+def all_documents():
+    return job_docs.list_docs()
