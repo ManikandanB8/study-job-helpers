@@ -37,3 +37,13 @@ CREATE TABLE IF NOT EXISTS quiz_questions (
     answer     text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Study helper, stage 3: answers to saved quiz questions
+CREATE TABLE IF NOT EXISTS quiz_answers (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    question_id bigint NOT NULL REFERENCES quiz_questions ON DELETE CASCADE,
+    given       text NOT NULL,
+    correct     boolean NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS quiz_answers_question_idx ON quiz_answers (question_id);

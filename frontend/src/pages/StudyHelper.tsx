@@ -10,6 +10,7 @@ export default function StudyHelper() {
         tabs={[
           { name: 'Chat', content: <Chat endpoint="/api/study/chat" placeholder="Ask about anything you are studying" /> },
           { name: 'Notes', content: <Notes /> },
+          { name: 'Tutor agent', content: <Chat endpoint="/api/study/agent" placeholder="Try: quiz me on my notes, or ask a question about them" /> },
         ]}
       />
     </>

@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException, UploadFile
 from app import notes_store
 from app.chat import ask
 from app.schemas import ChatRequest
+from app.study_agent import study_agent
 
 router = APIRouter(prefix="/api/study", tags=["study"])
 
@@ -40,3 +41,8 @@ def one_note(note_id: int):
 def remove_note(note_id: int):
     if not notes_store.delete_note(note_id):
         raise HTTPException(404, "Note not found")
+
+
+@router.post("/agent")
+def study_agent_chat(req: ChatRequest):
+    return study_agent(req.history())
