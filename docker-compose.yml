@@ -1,10 +1,11 @@
-# Local development database. The password is for local use only.
+# Local use only. Everything:        docker compose up -d --build   -> http://localhost:8080
+# Only the database (for dev work):  docker compose up -d db
 services:
   db:
     image: pgvector/pgvector:pg17
     environment:
       POSTGRES_USER: app
-      POSTGRES_PASSWORD: app_local_dev
+      POSTGRES_PASSWORD: app_local_dev # local only
       POSTGRES_DB: helpers
     ports:
       - "127.0.0.1:5432:5432"
@@ -15,6 +16,27 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  api:
+    build: ./backend
+    env_file: ./backend/.env # read when it starts, never copied into the image
+    environment:
+      # Inside Docker the database is called "db", not 127.0.0.1.
+      DATABASE_URL: postgresql://app:app_local_dev@db:5432/helpers
+      NOTES_INBOX: /srv/notes_inbox
+    volumes:
+      - ./backend/notes_inbox:/srv/notes_inbox
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
 
 volumes:
   db_data:

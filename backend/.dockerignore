@@ -1,0 +1,5 @@
+# Only what the image needs. This keeps .env (your API key) out of it.
+*
+!requirements.txt
+!app
+**/__pycache__

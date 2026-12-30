@@ -24,11 +24,12 @@ Claude may write all of the code, including the AI parts (OpenAI calls, prompts,
 - Back end: Python FastAPI (`backend/`)
 - AI: OpenAI API with plain function calling
 - Database: Postgres + pgvector (tables are created from `backend/app/schema.sql` at startup)
-- Docker for the local database
+- Docker: `docker compose` runs the database, or the whole app
 - Hosting, later: a Hostinger VPS
 
 ## Commands (PowerShell, from the project root)
 
+- Everything: `docker compose up -d --build`, then http://localhost:8080
 - Database only: `docker compose up -d db`
 - Back end: `cd backend; .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload`
 - Front end: `cd frontend; npm run dev`
