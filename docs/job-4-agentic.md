@@ -4,17 +4,21 @@
 
 **It never sends anything, and it never looks at job sites.** It only uses what you pasted.
 
+**Framework:** LangGraph, with one LangChain agent in the first step.
+
 **Files:** `backend/app/job_apply.py`, the review part of `job_docs.py`, `frontend/src/pages/job/Applications.tsx`
 
 ## The flow
 
+Two LangGraph graphs, one inside the other:
+
 ```text
-Goal ─> search saved jobs ─> rank ─> choose ─> prepare each one ─> summary ─> YOU approve
-                                                  │
-                                                  v
-                                   write ─> review ─> good? ─yes─> save as "ready"
-                                     ^                  │no
-                                     └── feedback ──────┘  (2 revisions at most)
+Application graph:   choose ──> prepare ×N (side by side) ──> summarise ──> YOU approve
+                    (agent)         │
+                                    v  once for the resume, once for the letter
+Draft graph:                     write ──> review ──> good? ──yes──> END
+                                   ^                    │no
+                                   └───── feedback ─────┘  (2 revisions at most)
 ```
 
 ## How it was built, step by step
@@ -23,20 +27,22 @@ Goal ─> search saved jobs ─> rank ─> choose ─> prepare each one ─> sum
 
 Each job got an embedding when it was saved. `search_saved_jobs("Python backend")` finds the closest ones, even when the post uses other words.
 
-### 2. The agent chooses
+### 2. The agent chooses, and only that
 
-It can search again with different words, skip weak matches, and prepare fewer than you asked for. It explains its choices in the summary. This is the part where a model is better than fixed rules.
+The `choose` node is an agent with three tools: `search_saved_jobs`, `compare_jobs` and `choose_jobs`. It can search again with different words, skip weak matches, and choose fewer than you asked for. In one test it was asked for two applications, prepared one, and explained that the second job needed skills the resume didn't have.
+
+This is the part where a model is better than fixed rules. Writing and reviewing always happen in the same order, so the graph does them and not the agent.
 
 ### 3. Write, review, revise
 
-`write_and_review()` is a pattern called **evaluator-optimizer**:
+The draft graph is a pattern called **evaluator-optimizer**. The loop is one conditional edge:
 
 ```python
-draft = write_doc(...)
-review = review_doc(draft)
-while not review.approved and revisions < MAX_REVISIONS:
-    draft = write_doc(..., previous=draft, feedback=...)
-    review = review_doc(draft)
+def good_enough(state):
+    return END if state["review"].approved or state["revisions"] >= MAX_REVISIONS else "write"
+
+graph.add_edge("write", "review")
+graph.add_conditional_edges("review", good_enough, ["write", END])
 ```
 
 The reviewer is a separate call with a strict prompt. It sees the original resume and lists every claim the resume doesn't support. A separate reviewer finds more than a writer who is asked "are you sure?".
@@ -45,8 +51,7 @@ The reviewer is a separate call with a strict prompt. It sees the original resum
 
 - A draft with an unsupported claim is never approved, even if the reviewer says it is.
 - A new number in a draft always counts as unsupported.
-- A job must be ranked before an application can be prepared.
-- At most 3 applications per run. This also limits the cost.
+- `choose_jobs` refuses a job that wasn't compared first, and more than 3 jobs. This also limits the cost.
 
 ### 5. What if it can't be fixed?
 
@@ -58,7 +63,7 @@ The agent sets `ready` or `needs_attention`. Only your click sets `approved`, an
 
 ## What testing showed
 
-The first live run gave two good applications in 29 seconds, but a careful read found problems the reviewer had missed: a changed job title, and "3 years of experience" stretched to "3 years building REST APIs". Both prompts were tightened. Then a draft with three planted lies was tested, and the reviewer found all three.
+The first live run gave two good applications in 29 seconds (before the move to LangGraph), but a careful read found problems the reviewer had missed: a changed job title, and "3 years of experience" stretched to "3 years building REST APIs". Both prompts were tightened. Then a draft with three planted lies was tested, and the reviewer found all three.
 
 **The reviewer is also a model and can miss things. Always read an application before you use it.**
 
@@ -86,16 +91,19 @@ Not completely. I add checks in code for what can be checked, test the reviewer 
 A person must confirm certain steps. I put them before anything that can't be undone or that represents a person to others. For small, reversible steps, too many confirmations make people click without reading.
 
 **5. One agent or several?**
-I start with one. This project has one agent that calls a separate writer and reviewer as steps. Several independent agents make sense when tasks need different tools or can run in parallel, but they add cost, delay and new ways to fail.
+I start with one. This project has one agent that chooses, and then fixed steps for writing and reviewing. Several independent agents make sense when tasks need different tools or can run in parallel, but they add cost, delay and new ways to fail.
 
 **6. How do you find out why an agent did something strange?**
-Log every step: tool, arguments, result and time. This app saves the steps with each run and shows them on the page. In production I would add tracing with token counts and cost.
+Log every step: tool, arguments, result and time. This app saves the agent's steps with each run and shows them on the page. In production I would add tracing, for example with LangSmith, after checking that personal data may be sent there. It is off in this project.
 
-**7. The agent asks for the same application twice at the same moment. What happens?**
-Tool calls run in parallel threads, so a lock protects the check. The second request gets "already prepared". The database also has a unique rule for run and job, as a second protection.
+**7. Two applications finish at the same moment. How do you collect both results?**
+Each `prepare` node returns its own list, and the state key has a reducer: `Annotated[list[dict], add]`. LangGraph joins the lists, then runs `summarise` once, after all of them finish. The database also has a unique rule for run and job as protection against duplicates.
 
 **8. How would you move this to production?**
 Add login and separate data per user, move long runs to a background queue with progress updates, add rate limits and spending limits, tracing, an eval set that runs before each prompt change, database migrations, backups and HTTPS.
 
-**9. Tell me about a problem you had in this project.**
-A strong true example: with our model, function tools in Chat Completions failed because of reasoning. I read the error, tested two solutions, and chose the Responses API because it keeps reasoning between tool calls. Explain it in your own words, and only after you have read `agent.py`.
+**9. Why is the review loop a graph and not a `while` loop?**
+A `while` loop would work, and the first version had one. The graph adds a retry for each step and shows the flow clearly. For a loop this small, both are good choices. The benefit grows with more steps and branches.
+
+**10. Tell me about a problem you had in this project.**
+A strong true example: with our model, function tools in Chat Completions failed because of reasoning. The error message named two solutions, both were tested, and the Responses API was chosen because it keeps reasoning between tool calls. Explain it in your own words, and only after you have read `llm.py` and `agent.py`.

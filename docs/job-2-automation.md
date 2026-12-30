@@ -2,6 +2,8 @@
 
 **What you can do:** save your resume, paste a job post, see its skills, and get a match score with proof for every matched skill.
 
+**Framework:** none. This stage calls the OpenAI API directly.
+
 **Files:** `backend/app/jobs.py`, `schema.sql`, `frontend/src/pages/job/Jobs.tsx`
 
 The app only uses text you paste. It never visits a job site.
@@ -57,13 +59,14 @@ Scores are saved for each pair of job and resume, so opening a job again costs n
 ## Limits to know about
 
 - The quote check proves that the words are in your resume. Whether they really show the skill is still the AI's judgement.
-- For "2+ years of Python", check the years yourself.
+- For "2+ years of Python", the app looks only for Python. Check the years yourself. In testing, the same job scored 82 and then 64, because the model judged the years differently each time. One clear rule in the prompt fixed that case.
+- The formula is always the same, but the AI can still read a skill differently from one run to the next. The skill list under the score shows what changed.
 - The score measures skills in the text. It doesn't predict whether you will get the job.
 
 ## Interview questions
 
 **1. Why not let the LLM give the score?**
-It isn't repeatable or explainable. I use the model for reading language and code for the maths, so every point can be traced to a skill and a quote.
+It can't be explained, and it changes from run to run. I use the model for reading language and code for the maths, so every point can be traced to a skill and a quote. The model's reading can still vary a little, but I can see exactly where.
 
 **2. How do you stop the model from inventing evidence?**
 It must copy exact words, and code checks that they exist in the source. A quote that isn't there is rejected. This works for any task where the answer must come from a document.

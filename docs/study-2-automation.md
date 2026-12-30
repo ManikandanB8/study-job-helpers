@@ -2,6 +2,8 @@
 
 **What you can do:** upload a `.txt` file, or drop one into `backend/notes_inbox/`. A background job turns it into a summary, 3 to 5 key points and a quiz, all saved in Postgres.
 
+**Framework:** none. This stage calls the OpenAI API directly.
+
 **What changed from stage 1:** the output is now **data for a program**, not text for a person. It needs a fixed shape, and it must be saved.
 
 **Files:** `backend/app/notes.py`, `notes_store.py`, `worker.py`, `db.py`, `schema.sql`, `frontend/src/pages/study/Notes.tsx`
@@ -77,7 +79,7 @@ What happens when something goes wrong:
 
 ### 5. Preparing for search
 
-The worker also cuts the text into overlapping chunks and saves an embedding for each one. Stage 3 uses them.
+The worker also cuts the text into overlapping chunks and saves an embedding for each one. Stage 3 uses them. The embeddings come from the LangChain helper in `llm.py`, so notes and questions are always embedded the same way.
 
 ## Interview questions
 

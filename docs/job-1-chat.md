@@ -2,6 +2,8 @@
 
 **What you can do:** ask for advice about resumes, interviews and applications, with follow-up questions.
 
+**Framework:** none. This stage calls the OpenAI API directly.
+
 **Files:** `backend/app/chat.py`, the `JOB_CHAT` prompt in `jobs.py`, `job_routes.py`, `frontend/src/components/Chat.tsx`
 
 Read [study stage 1](study-1-chat.md) first. It explains roles, history and errors. This page covers what is new.

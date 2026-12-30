@@ -2,9 +2,11 @@
 
 **What you can do:** ask "Compare my jobs and draft a cover letter for the best one". The agent finds the jobs, compares them and writes the letter. The documents appear under the chat.
 
+**Framework:** LangChain, as in study stage 3.
+
 **Files:** `backend/app/job_agent.py` (tools and prompt), `job_docs.py` (writing), `frontend/src/pages/job/JobAgent.tsx`
 
-The loop is the same `run_agent()` as in [study stage 3](study-3-agent.md). Read that page first. Only the tools and the instructions are new, which shows that **an agent = loop + instructions + tools**.
+The agent is the same `run_agent()` as in [study stage 3](study-3-agent.md). Read that page first. Only the tools and the instructions are new, which shows that **an agent = loop + instructions + tools**.
 
 ## How it was built, step by step
 
@@ -25,7 +27,7 @@ For the request above, the agent called `list_jobs`, then `compare_jobs`, then `
 
 ### 3. An AI call inside a tool
 
-`draft_cover_letter` makes its own call with its own prompt. The agent decides **what** to write, and the writing prompt knows **how**. Each prompt stays short, with one task.
+`draft_cover_letter` makes its own call with its own prompt. That inner call uses the plain OpenAI API (`llm.complete`), because one question and one answer needs no framework. The agent decides **what** to write, and the writing prompt knows **how**. Each prompt stays short, with one task.
 
 ### 4. Honest documents
 
@@ -57,5 +59,8 @@ Several layers: strict rules in the prompt, a check of numbers in code, a review
 **6. Which actions should an agent never do alone?**
 Anything that can't be undone or affects other people: sending, paying, deleting. Here the agent can only create drafts. If I added sending, the code would require a person's confirmation; I wouldn't rely on the prompt for that.
 
-**7. What is MCP, and how is it related?**
+**7. Could you build this agent without LangChain?**
+Yes, and the first version was. I would write the tool schemas, the loop and the matching of results to calls myself, about 40 lines. The tools and prompts would stay the same, which shows that the value is in them and not in the framework.
+
+**8. What is MCP, and how is it related?**
 The Model Context Protocol is an open standard for connecting AI applications to tools and data. With function calling, I define tools inside my own app. With MCP, a server offers tools that many AI applications can use. The model still chooses tools the same way.

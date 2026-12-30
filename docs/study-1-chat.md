@@ -2,6 +2,8 @@
 
 **What you can do:** ask a question, get a simple explanation, and ask follow-up questions that remember what came before.
 
+**Framework:** none. This stage calls the OpenAI API directly.
+
 **Files:** `backend/app/chat.py`, `backend/app/schemas.py`, `backend/app/study_routes.py`, `frontend/src/components/Chat.tsx`
 
 ## How it was built, step by step

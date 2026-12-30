@@ -22,7 +22,7 @@ Claude may write all of the code, including the AI parts (OpenAI calls, prompts,
 
 - Front end: React + TypeScript with Vite (`frontend/`)
 - Back end: Python FastAPI (`backend/`)
-- AI: OpenAI API with plain function calling
+- AI: plain OpenAI API for stages 1 and 2, LangChain for stage 3 (agent, tools, note search), LangGraph for stage 4
 - Database: Postgres + pgvector (tables are created from `backend/app/schema.sql` at startup)
 - Docker: `docker compose` runs the database, or the whole app
 - Hosting, later: a Hostinger VPS

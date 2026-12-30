@@ -58,10 +58,20 @@ The back end tests need the database container. They use a separate database and
 |---|---|---|---|
 | 1. Gen AI chat | [study-1-chat](study-1-chat.md) | [job-1-chat](job-1-chat.md) | roles, history, tokens, prompts |
 | 2. AI automation | [study-2-automation](study-2-automation.md) | [job-2-automation](job-2-automation.md) | validated JSON, background jobs, checkable scores |
-| 3. AI agent | [study-3-agent](study-3-agent.md) | [job-3-agent](job-3-agent.md) | function calling, the agent loop, RAG, tool design |
-| 4. Agentic AI | [study-4-agentic](study-4-agentic.md) | [job-4-agentic](job-4-agentic.md) | planning, self-review, limits, human approval |
+| 3. AI agent | [study-3-agent](study-3-agent.md) | [job-3-agent](job-3-agent.md) | function calling, LangChain, RAG, tool design |
+| 4. Agentic AI | [study-4-agentic](study-4-agentic.md) | [job-4-agentic](job-4-agentic.md) | LangGraph, planning, self-review, human approval |
 
 Each page has the steps, the reasons and interview questions with answers. To prepare for an interview, open the code next to the page, then try to explain it aloud without looking. An interviewer will ask about details, so make sure the answers are really yours.
+
+### Which stage uses which framework
+
+| Stage | Built with | Why |
+|---|---|---|
+| 1 and 2 | plain OpenAI API | one call at a time; you see exactly what is sent |
+| 3 | LangChain | a ready agent loop, tools from Python functions, a retriever for the notes |
+| 4 | LangGraph, with LangChain agents inside | fixed steps, branches, parallel work and retries |
+
+[Study stage 3](study-3-agent.md) shows what LangChain does under the hood, next to the plain version. [Study stage 4](study-4-agentic.md) does the same for LangGraph.
 
 ## How the parts fit together
 
@@ -76,7 +86,7 @@ Browser (React) ──/api──> FastAPI ──> OpenAI
 |---|---|
 | `main.py` | starts the app, turns errors into clear messages |
 | `llm.py` | the OpenAI client and helpers for text, structured data and embeddings |
-| `agent.py` | the agent loop, used by every agent |
+| `agent.py` | the LangChain agent, used by every agent feature |
 | `db.py`, `schema.sql` | connections and tables |
 | `study_routes.py`, `job_routes.py` | the API addresses |
 | `chat.py` | stage 1, both apps |
