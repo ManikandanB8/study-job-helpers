@@ -5,8 +5,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from openai import OpenAIError
 
-from app import study_routes
+from app import job_routes, study_routes
 from app.db import close_db, init_db
+from app.jobs import JobError
 from app.llm import AIReplyError
 from app.study_planner import PlanError
 from app.worker import start_worker
@@ -25,6 +26,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Study & Job Helpers API", lifespan=lifespan)
 app.include_router(study_routes.router)
+app.include_router(job_routes.router)
 
 
 @app.exception_handler(OpenAIError)
@@ -41,6 +43,7 @@ def bad_ai_reply(request: Request, exc: AIReplyError):
 
 
 @app.exception_handler(PlanError)
+@app.exception_handler(JobError)
 def user_problem(request: Request, exc: Exception):
     return JSONResponse({"detail": str(exc)}, 400)
 

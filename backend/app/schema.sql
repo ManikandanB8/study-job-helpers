@@ -73,3 +73,32 @@ ALTER TABLE quiz_questions
     ADD COLUMN IF NOT EXISTS plan_topic_id bigint REFERENCES plan_topics ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS quiz_questions_plan_topic_idx ON quiz_questions (plan_topic_id);
 
+-- Job helper, stage 2: pasted job posts, resumes and match scores
+CREATE TABLE IF NOT EXISTS jobs (
+    id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title           text NOT NULL,
+    company         text NOT NULL,
+    summary         text NOT NULL,
+    required_skills jsonb NOT NULL,
+    nice_skills     jsonb NOT NULL,
+    content         text NOT NULL,
+    content_hash    text NOT NULL UNIQUE,
+    embedding       vector(1536) NOT NULL,
+    created_at      timestamptz NOT NULL DEFAULT now()
+);
+
+-- Every saved version is kept. The newest one is the current resume.
+CREATE TABLE IF NOT EXISTS resumes (
+    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    content    text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS job_matches (
+    job_id    bigint NOT NULL REFERENCES jobs ON DELETE CASCADE,
+    resume_id bigint NOT NULL REFERENCES resumes ON DELETE CASCADE,
+    score     int NOT NULL,
+    skills    jsonb NOT NULL,
+    PRIMARY KEY (job_id, resume_id)
+);
+
