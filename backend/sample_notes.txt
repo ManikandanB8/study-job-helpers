@@ -1,0 +1,15 @@
+Simple and compound interest
+
+Interest is the price paid for using someone else's money. The amount you start with is the principal.
+
+Simple interest is worked out on the principal only, so you earn the same amount every year.
+Formula: interest = principal x rate x years.
+Example: 1,000 rupees at 10% a year earns 100 rupees every year. After 3 years you have 1,300 rupees.
+
+Compound interest is worked out on the principal plus the interest you already earned. Your money grows a little faster each time.
+Formula: final amount = principal x (1 + rate per period) to the power of the number of periods.
+Example: 1,000 rupees at 10% a year, compounded yearly, becomes 1,100, then 1,210, then 1,331 rupees.
+
+A compounding period is the time between two moments when interest is added. With quarterly compounding there are 4 periods in a year, and each one uses a quarter of the yearly rate.
+
+After the first period, simple and compound interest are equal, because no interest has been added to the principal yet. From the second period on, compound interest is higher.

@@ -34,7 +34,7 @@ async function send() {
   return (
     <div>
       <h1>Study helper</h1>
-      <textarea value={question} onChange={(e) => setQuestion(e.target.value)} />
+      <textarea disabled={loading} value={question} onChange={(e) => setQuestion(e.target.value)} />
       <button onClick={send} disabled={loading || !question}>
         {loading ? "Thinking..." : "Send"}
       </button>
