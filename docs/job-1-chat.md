@@ -8,9 +8,26 @@
 
 Read [study stage 1](study-1-chat.md) first. It explains roles, history and errors. This page covers what is new.
 
+## The flow
+
+```mermaid
+flowchart LR
+    U[You ask for advice] --> C[Chat.tsx]
+    C -->|history| R["/api/job/chat"]
+    R -->|JOB_CHAT prompt + history| O[OpenAI]
+    O --> C
+```
+
 ## How it was built, step by step
 
 ### 1. The same code, another prompt
+
+```mermaid
+flowchart LR
+    S["/api/study/chat"] -->|study prompt| A["ask()"]
+    J["/api/job/chat"] -->|JOB_CHAT prompt| A
+    A --> O[OpenAI]
+```
 
 `ask()` got one extra parameter:
 
@@ -22,6 +39,14 @@ The study route uses the default prompt and the job route passes `JOB_CHAT`. One
 
 ### 2. What the prompt says, and why
 
+```mermaid
+flowchart LR
+    P[JOB_CHAT prompt] --> R[Role: job search helper]
+    P --> S[Style: simple, one example]
+    P --> L[Limits: no job sites,<br/>no saved data]
+    P --> H[Honesty: never invent experience]
+```
+
 | Line in the prompt | Why it is there |
 |---|---|
 | "practical, honest advice" | sets the style |
@@ -32,6 +57,16 @@ The study route uses the default prompt and the job route passes `JOB_CHAT`. One
 Telling a model what it **can't** do is as useful as telling it what to do.
 
 ### 3. One chat component
+
+```mermaid
+flowchart TD
+    C[Chat.tsx] --> A[Study chat]
+    C --> B[Tutor agent]
+    C --> D[Job chat]
+    C --> E[Job agent]
+    B --> S[Steps.tsx shows the tool calls]
+    E --> S
+```
 
 `Chat.tsx` receives the address of the back end as a prop. Four tabs in the two apps use it: two plain chats and two agents. The agents also return `steps`, which the component shows when they exist.
 

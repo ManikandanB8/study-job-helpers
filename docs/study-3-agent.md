@@ -8,54 +8,86 @@
 
 **Files:** `backend/app/agent.py` (the agent), `study_agent.py` (tools and prompt), `quiz.py` (search, quiz, grading), `llm.py` (the LangChain model)
 
+## The flow
+
+```mermaid
+flowchart TD
+    U[Your message] --> A[LangChain agent]
+    A --> Q{Does the model<br/>want a tool?}
+    Q -->|search_notes| S[Closest note chunks]
+    Q -->|make_quiz| M[New quiz, saved]
+    Q -->|check_answer| C[Graded by code]
+    Q -->|list_notes| L[Files and summaries]
+    S --> A
+    M --> A
+    C --> A
+    L --> A
+    Q -->|no| R[Answer + list of tool calls]
+```
+
 ## How it was built, step by step
 
 ### 1. Function calling
 
+```mermaid
+sequenceDiagram
+    participant C as Your code
+    participant M as Model
+    C->>M: Question + tool descriptions
+    M-->>C: Call search_notes(query)
+    Note over C: Checks the arguments, runs the function
+    C->>M: Result
+    M-->>C: Answer in plain text
+```
+
 The model can't run code. You describe your functions, and it answers with a request such as "call `search_notes` with this query". Your code runs the function and sends back the result.
 
-### 2. The agent loop: what happens under the hood
+### 2. The agent loop
 
-Every agent, with or without a framework, runs this loop. With the plain OpenAI API it looks like this (simplified):
-
-```python
-for turn in range(max_steps):
-    response = client.responses.create(input=items, tools=schemas, ...)
-    calls = [item for item in response.output if item.type == "function_call"]
-    if not calls:
-        return response.output_text       # no tool needed: this is the answer
-    items += response.output              # remember what it asked for
-    for call in calls:
-        items.append(result_of(call))     # give it the result, then go round again
+```mermaid
+flowchart TD
+    S[Messages + tools] --> M[Call the model]
+    M --> Q{Tool calls in the reply?}
+    Q -->|no| E[Return the answer]
+    Q -->|yes| T[Run the tools side by side]
+    T --> A[Add the results to the messages]
+    A --> M
 ```
 
-An example with one question:
+LangChain's `create_agent` runs this loop for us. An example with one question:
 
 ```text
-You:   What makes simple and compound interest equal at first?
-Model: call search_notes("simple and compound interest equal")
-Code:  runs it, adds chunks of your notes
-Model: "According to sample_notes.txt, they are equal in the first period because..."
+You:       What makes simple and compound interest equal at first?
+Model:     call search_notes("simple and compound interest equal")
+LangChain: runs our function, adds the chunks of your notes
+Model:     "According to sample_notes.txt, they are equal in the first period because..."
 ```
 
-The first version of this project had that loop written by hand. You can still read it, about 40 lines:
+### 3. The agent in LangChain (`agent.py`)
 
-```powershell
-git show 6c26f91:backend/app/agent.py
+```mermaid
+flowchart TD
+    M[Before a model call] --> L{8 rounds used?}
+    L -->|yes| N[tool_choice = none:<br/>it must answer now]
+    L -->|no| O[The model may use tools]
+    O --> T[Tool runs]
+    T --> Q{Result?}
+    Q -->|ToolError| E[Error text for the model]
+    Q -->|empty list| B[Nothing found]
+    Q -->|data| D[Data]
+    E --> M
+    B --> M
+    D --> M
 ```
-
-**Read it once.** It is the best preparation for the question "what does LangChain do for you?".
-
-### 3. The same loop with LangChain (`agent.py`)
 
 ```python
 agent = create_agent(llm.chat_model(), tools, system_prompt=..., middleware=[Guard(max_steps)])
 result = agent.invoke({"messages": messages})
 ```
 
-What LangChain replaced:
+What LangChain does under the hood, compared with calling the OpenAI API directly as in stages 1 and 2:
 
-| Plain OpenAI API | LangChain |
+| With the plain OpenAI API you would write | LangChain gives you |
 |---|---|
 | dictionaries such as `{"role": "user", ...}` | message classes: `HumanMessage`, `AIMessage`, `ToolMessage` |
 | `client.responses.create(...)` | `ChatOpenAI`, with the same methods for other providers |
@@ -64,17 +96,29 @@ What LangChain replaced:
 | running several tools at once | `create_agent` does it |
 | `embeddings.create` and your own search function | `OpenAIEmbeddings` and a `BaseRetriever` |
 
-What it did **not** replace: the prompt, the tools themselves, the SQL, the limits and the tests.
+What it does **not** do for you: the prompt, the tools themselves, the SQL, the limits and the tests.
 
 **Middleware** is our own code around each model call and tool call. `Guard` does three things:
 
 - **Step limit.** After 8 rounds it sets `tool_choice="none"`, so the model must answer with what it has. Endless loops are impossible.
-- **No blank results.** LangChain turned an empty list into an empty text. The model thought the tool was broken and called it 8 times. Now it is told that the list is empty. Testing with an empty database found this.
+- **No blank results.** LangChain sends an empty list as an empty text, and the model thinks the tool is broken. `Guard` sends "Nothing found" instead.
 - **Useful errors.** Told "There is no question Q99", the model can correct itself. A crash would end the chat.
 
 `ChatOpenAI` uses OpenAI's **Responses API** here (`use_responses_api=True`). With your model, the older Chat Completions API refuses tools unless reasoning is switched off.
 
 ### 4. A tool is a function with a good description
+
+```mermaid
+flowchart TD
+    F[Python function] --> T["@tool"]
+    T -->|docstring| W[When to use it]
+    T -->|type hints| S[JSON schema]
+    W --> M[Model]
+    S --> M
+    M -->|arguments| V{Valid?}
+    V -->|yes| R[Function runs]
+    V -->|no| X[Error goes to the model] --> M
+```
 
 ```python
 @tool
@@ -85,6 +129,15 @@ def make_quiz(topic: Annotated[str, Field(description="...")], count: Annotated[
 The model reads the docstring to decide **when** to use the tool, so it is really part of the prompt. `ge=1, le=5` is checked before the function runs. A wrong value goes back to the model as an error.
 
 ### 5. Search by meaning (RAG)
+
+```mermaid
+flowchart TD
+    Q[Question] --> E[Embedding]
+    E --> P[(pgvector: closest chunks)]
+    P --> F{Similarity 0.25<br/>or more?}
+    F -->|yes| D[Documents for the model] --> A[Answer that names the file]
+    F -->|none| N[Nothing in the notes matches]
+```
 
 An **embedding** turns text into a list of 1,536 numbers. Texts with similar meaning get similar numbers.
 
@@ -101,6 +154,20 @@ Chunks overlap by 150 characters, so a sentence at a border isn't lost.
 
 ### 6. Don't let the model do what code does better
 
+```mermaid
+sequenceDiagram
+    participant Y as You
+    participant A as Agent
+    participant C as Code + Postgres
+    A->>C: make_quiz(topic, 3)
+    C-->>A: Questions, without the answers
+    A->>Y: Q12 with options A to D
+    Y->>A: B
+    A->>C: check_answer(12, B)
+    C-->>A: Right or wrong, and the right answer
+    A->>Y: Result and a short explanation
+```
+
 - `check_answer` compares with the saved answer. No AI grading, so no wrong marks.
 - `make_quiz` doesn't tell the agent the right answers, so it can't reveal them early.
 - Options are shuffled in code, because models tend to put the right answer in the same place.
@@ -110,11 +177,11 @@ Chunks overlap by 150 characters, so a sentence at a border isn't lost.
 **1. What is an AI agent?**
 A model that works in a loop with tools: it chooses an action, sees the result and decides what to do next, until the goal is reached. The difference from a workflow is that the model, not the code, chooses the steps.
 
-**2. Explain function calling from start to end, without a framework.**
-I send the messages and tool schemas. The model returns a function call with a name, JSON arguments and an id. I validate the arguments, run the function, and send the output back with the same id. The model then answers or asks for another tool.
+**2. Explain function calling from start to end in your app.**
+LangChain sends the messages and the tool schemas, which it builds from my `@tool` functions. The model returns a tool call with a name, arguments and an id. LangChain checks the arguments, runs my function and adds the result as a `ToolMessage` with the same id. The model then answers or asks for another tool.
 
 **3. How do you stop an agent from running forever?**
-A maximum number of steps, timeouts on each call, and limits inside expensive tools. At the limit I force a final answer, so the user still gets something.
+My `Guard` middleware counts the model calls. After 8 rounds it sets `tool_choice` to `none`, so the model must answer with what it has. Each model call also has a time limit.
 
 **4. What is RAG, and why not put all the notes in the prompt?**
 RAG finds the relevant pieces first and gives only those to the model. It costs less, works when the data doesn't fit in the context, and lets the answer name its source. For very small data, putting everything in the prompt can be simpler and just as good.
@@ -134,11 +201,14 @@ Text from a document or website that tries to give the model orders, such as "ig
 **9. What is LangChain, and what does it do for you here?**
 A library of building blocks for LLM apps: models, tools, retrievers and agents with a common interface. Here it runs the agent loop, turns Python functions into tool schemas and checks the arguments. Under the hood it makes the same API calls I would make myself.
 
-**10. When would you use LangChain, and when not?**
+**10. How would this look without LangChain?**
+I would write a loop: call the model, check for function calls, run them, add each result with its `call_id`, and call the model again until it answers. I would also write the JSON schemas and argument checks. It is not much code, but LangChain has it ready and tested.
+
+**11. When would you use LangChain, and when not?**
 I use it when an app has agents, tools and retrieval, or may change provider. For one or two simple calls I use the plain SDK, because there is less to learn, update and debug. In this project, chat and JSON extraction use the plain API, and the agents use LangChain.
 
-**11. What are the disadvantages of LangChain?**
+**12. What are the disadvantages of LangChain?**
 Another layer between you and the API, so errors can be harder to trace. Its interfaces have changed often between versions, so I pin exact versions. New provider features may arrive later. That is why it helps to know the plain API first.
 
-**12. What is middleware in a LangChain agent?**
+**13. What is middleware in a LangChain agent?**
 Code that runs around each model or tool call without changing the loop. I use it for a step limit and for turning tool errors into messages. Other uses are logging, retries, and asking a person before a risky tool runs.

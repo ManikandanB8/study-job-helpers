@@ -10,23 +10,42 @@ The app only uses text you paste. It never visits a job site.
 
 ## The flow
 
-```text
-Paste post ─> AI extracts skills ─> saved
-                                      │
-Resume ──────> AI quotes the resume for each skill
-                                      │
-               code checks the quotes ─> code calculates the score
+```mermaid
+flowchart TD
+    P[Paste a job post] --> X[AI extracts the skills] --> J[(Saved job)]
+    R[(Your resume)] --> Q[AI quotes the resume for each skill]
+    J --> Q
+    Q --> C[Code checks each quote]
+    C --> S[Code calculates the score]
+    S --> D[(Saved match)]
 ```
 
 ## How it was built, step by step
 
 ### 1. Extract the skills
 
+```mermaid
+flowchart TD
+    P[Pasted text] --> S{Already saved?}
+    S -->|yes| O[Open the saved job]
+    S -->|no| A[AI fills JobInfo]
+    A --> Q{A job post with skills?}
+    Q -->|no| E[Clear error]
+    Q -->|yes| D[Remove duplicate skills] --> J[(Save job + embedding)]
+```
+
 `structured()` returns a `JobInfo` object with title, company, summary, `required_skills` and `nice_skills`. It also has `is_job_post`, so pasting a random text gives a clear error and not nonsense.
 
 In testing, "FastAPI or Django" was first split into two required skills, and Django counted as missing. One extra line in the prompt fixed it: keep alternatives together as one skill. Problems like this only show up with **real examples**.
 
 ### 2. Don't ask the AI for a score
+
+```mermaid
+flowchart LR
+    T[Resume + skills] --> A[AI: reads language,<br/>copies the proof]
+    A --> C[Code: checks the proof,<br/>calculates the score]
+    C --> S[Score you can explain]
+```
 
 The simple way is to ask "How well does this resume match, from 0 to 100?". The number would look exact, but it can change from run to run, and nobody can explain it.
 
@@ -40,9 +59,24 @@ So the work is split:
 
 ### 3. Check the proof
 
+```mermaid
+flowchart LR
+    Q[Quote from the AI] --> N[Lower case, no line breaks<br/>or punctuation]
+    N --> F{In the resume?}
+    F -->|yes| Y[Skill found]
+    F -->|no or empty| M[Skill missing]
+```
+
 `is_quoted()` looks for the quote in the resume. It ignores upper and lower case, line breaks and punctuation. If the quote isn't there, the skill counts as missing. The AI can't give you a skill you don't have.
 
 ### 4. The formula
+
+```mermaid
+flowchart LR
+    A[Required and found: 2 each] --> G[Points you got]
+    B[Nice to have and found: 1 each] --> G
+    G --> S["100 × points you got ÷ all possible points"]
+```
 
 A required skill counts 2 and a nice-to-have skill counts 1:
 
@@ -53,6 +87,15 @@ score = 100 × points for skills found ÷ points for all skills
 Example: Python found (2), Kubernetes missing (2), Docker missing (1). The score is 100 × 2 ÷ 5 = **40**.
 
 ### 5. Save the result
+
+```mermaid
+flowchart TD
+    M[Match my resume] --> Q{Score saved for this job<br/>and this resume?}
+    Q -->|yes| U[Use it, no AI call]
+    Q -->|no| C[Compare] --> S[(Save it)]
+    R[You save a new resume] --> N[New resume id,<br/>so old scores don't count]
+    N --> Q
+```
 
 Scores are saved for each pair of job and resume, so opening a job again costs nothing. When you save a new resume, it gets a new id, so old scores no longer apply and you match again.
 

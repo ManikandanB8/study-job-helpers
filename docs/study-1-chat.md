@@ -6,9 +6,27 @@
 
 **Files:** `backend/app/chat.py`, `backend/app/schemas.py`, `backend/app/study_routes.py`, `frontend/src/components/Chat.tsx`
 
+## The flow
+
+```mermaid
+flowchart LR
+    U[You type a question] --> R[React adds it to the history]
+    R -->|whole history| F[FastAPI checks the input]
+    F -->|system prompt + history| O[OpenAI]
+    O -->|answer| F --> R --> U
+```
+
 ## How it was built, step by step
 
 ### 1. One call to the model
+
+```mermaid
+flowchart LR
+    S[System message<br/>from the server] --> M[Messages list]
+    H[History<br/>from the browser] --> M
+    M --> C[chat.completions.create]
+    C --> A[Reply text]
+```
 
 `ask()` in `chat.py` sends a list of messages and returns the reply text:
 
@@ -30,6 +48,20 @@ The system message is added on the server. The browser never sends it, so a user
 
 ### 2. History
 
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant S as Server
+    participant O as OpenAI
+    B->>S: What is RAM?
+    S->>O: system + 1 message
+    O-->>B: RAM is...
+    Note over B: Saves both messages
+    B->>S: 3 messages, the last is "Is it faster than a disk?"
+    S->>O: system + the latest 20 at most
+    O-->>B: Yes, because...
+```
+
 **The model remembers nothing between calls.** The chat seems to have a memory only because the browser sends the whole conversation every time:
 
 ```text
@@ -43,13 +75,38 @@ Longer history means more tokens, so each question costs more than the last. `Ch
 
 ### 3. Checking the input
 
+```mermaid
+flowchart LR
+    R[Request] --> P{Pydantic: roles and<br/>text are valid?}
+    P -->|no| E[422 error, no AI call]
+    P -->|yes| K[Keep the latest 20] --> O[OpenAI]
+```
+
 `Message` allows only the roles `user` and `assistant`. If a browser sends `"role": "system"`, Pydantic refuses it and FastAPI answers 422 before any money is spent on an AI call.
 
 ### 4. The page
 
+```mermaid
+flowchart TD
+    S[Send] --> A[Show your message at once]
+    A --> W[Show Thinking...]
+    W --> Q{Did it work?}
+    Q -->|yes| R[Show the reply]
+    Q -->|no| B[Remove the message, put your<br/>text back, show the error]
+```
+
 `Chat.tsx` shows your message at once, then waits for the reply. If the call fails, it removes the message and puts your text back in the box, so you never have to retype it.
 
 ### 5. Errors and secrets
+
+```mermaid
+flowchart TD
+    C[Call OpenAI, 90 s limit] --> Q{Result?}
+    Q -->|good| A[Answer]
+    Q -->|temporary error| R[Retry, at most 2 times] --> C
+    Q -->|still failing| L[Real reason goes to the server log]
+    L --> F[Friendly 502 message in the browser]
+```
 
 - The API key lives in `backend/.env`, which Git ignores. Only the server uses it.
 - `main.py` turns every OpenAI error into a 502 with a friendly message. The real reason goes to the server log only.

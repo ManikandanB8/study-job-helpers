@@ -61,7 +61,7 @@ The back end tests need the database container. They use a separate database and
 | 3. AI agent | [study-3-agent](study-3-agent.md) | [job-3-agent](job-3-agent.md) | function calling, LangChain, RAG, tool design |
 | 4. Agentic AI | [study-4-agentic](study-4-agentic.md) | [job-4-agentic](job-4-agentic.md) | LangGraph, planning, self-review, human approval |
 
-Each page has the steps, the reasons and interview questions with answers. To prepare for an interview, open the code next to the page, then try to explain it aloud without looking. An interviewer will ask about details, so make sure the answers are really yours.
+Each page has the steps, a flow diagram for each step, the reasons, and interview questions with answers about the current code. The diagrams are written in Mermaid. GitHub draws them. If the VS Code preview shows only code, install the extension "Markdown Preview Mermaid Support". To prepare for an interview, open the code next to the page, then try to explain it aloud without looking. An interviewer will ask about details, so make sure the answers are really yours.
 
 ### Which stage uses which framework
 
@@ -71,15 +71,24 @@ Each page has the steps, the reasons and interview questions with answers. To pr
 | 3 | LangChain | a ready agent loop, tools from Python functions, a retriever for the notes |
 | 4 | LangGraph, with LangChain agents inside | fixed steps, branches, parallel work and retries |
 
-[Study stage 3](study-3-agent.md) shows what LangChain does under the hood, next to the plain version. [Study stage 4](study-4-agentic.md) does the same for LangGraph.
+[Study stage 3](study-3-agent.md) explains what LangChain does under the hood. [Study stage 4](study-4-agentic.md) does the same for LangGraph.
 
 ## How the parts fit together
 
-```text
-Browser (React) ──/api──> FastAPI ──> OpenAI
-                             │
-                             ├──> Postgres + pgvector
-                             └──> worker thread <── backend/notes_inbox/*.txt
+```mermaid
+flowchart TD
+    B[Browser: React] -->|/api| F[FastAPI]
+    F --> S12[Stages 1 and 2<br/>plain OpenAI API]
+    F --> S3[Stage 3<br/>LangChain agents]
+    F --> S4[Stage 4<br/>LangGraph graphs]
+    S4 --> S3
+    S12 --> O[OpenAI]
+    S3 --> O
+    S4 --> O
+    F --> P[(Postgres + pgvector)]
+    I[notes_inbox/*.txt] --> W[Worker thread]
+    W --> S12
+    W --> P
 ```
 
 | File in `backend/app` | Job |

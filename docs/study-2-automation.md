@@ -10,18 +10,29 @@
 
 ## The flow
 
-```text
-Upload ──────────┐
-                 ├─> row in notes (pending) ─> worker claims it (processing)
-File in inbox ───┘                                      │
-                                    AI: summary + quiz, then embeddings
-                                                        │
-                                       everything saved together (ready)
+```mermaid
+flowchart TD
+    U[Upload in the app] --> P[(notes row: pending)]
+    I[File in notes_inbox] --> P
+    P --> W[Worker claims it: processing]
+    W --> S[AI writes summary, key points, quiz]
+    S --> E[Create embeddings]
+    E --> R[(Save everything together: ready)]
+    R --> V[Page shows the result]
 ```
 
 ## How it was built, step by step
 
 ### 1. Ask for JSON and check it (`notes.py`)
+
+```mermaid
+flowchart TD
+    N[Note text] --> A[OpenAI in JSON mode]
+    A --> V{Pydantic check passes?}
+    V -->|yes| S[NoteSummary object]
+    V -->|no, first time| A
+    V -->|no, second time| F[Error, the worker tries later]
+```
 
 The prompt describes the JSON shape, and `response_format={"type": "json_object"}` makes the model return valid JSON. **Valid JSON can still have the wrong content**, so Pydantic checks it:
 
@@ -38,6 +49,16 @@ If the check fails, `summarise_with_retry` tries once more. A model reply varies
 
 ### 2. JSON mode and structured outputs
 
+```mermaid
+flowchart LR
+    subgraph J[JSON mode: notes.py]
+        J1[Shape described in the prompt] --> J2[Valid JSON] --> J3[Pydantic checks shape and rules]
+    end
+    subgraph T[Structured outputs: llm.structured]
+        T1[Schema sent to the API] --> T2[Right shape] --> T3[Pydantic checks your rules]
+    end
+```
+
 This code uses JSON mode. Everything built later uses `structured()` in `llm.py`, which sends the Pydantic model to OpenAI as a schema:
 
 | | JSON mode (`notes.py`) | Structured outputs (`llm.structured`) |
@@ -50,12 +71,33 @@ Both are kept so you can compare them. For new code, choose structured outputs.
 
 ### 3. Save in Postgres (`db.py`, `schema.sql`)
 
+```mermaid
+flowchart LR
+    R[Request or worker] --> P[Connection pool]
+    P --> T[Transaction]
+    T --> Q{Any error?}
+    Q -->|no| C[(Commit: all saved)]
+    Q -->|yes| B[Rollback: nothing saved]
+```
+
 - `schema.sql` runs at every start. Each statement uses `IF NOT EXISTS`, so repeating it is safe.
 - A **connection pool** keeps a few connections open, because opening a new one for every request is slow.
 - Every query uses `%s` placeholders. Never build SQL with f-strings: that is how SQL injection happens.
 - `with connect() as conn:` is one **transaction**. Either everything in it is saved or nothing is.
 
 ### 4. The background job (`worker.py`)
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: upload or inbox file
+    pending --> processing: worker claims it
+    processing --> ready: success
+    processing --> pending: error, wait and retry
+    processing --> failed: third error
+    processing --> processing: stuck for 15 minutes, claimed again
+    failed --> pending: uploaded again
+    ready --> [*]
+```
 
 An AI call takes seconds. The upload only saves the row and answers **202 Accepted**, "I have it and will work on it". The page then checks for changes every 3 seconds.
 
@@ -78,6 +120,13 @@ What happens when something goes wrong:
 | A file is still being copied into the inbox | files changed in the last 2 seconds are left for the next round |
 
 ### 5. Preparing for search
+
+```mermaid
+flowchart LR
+    T[Note text] --> C[Chunks of about 900 characters,<br/>150 overlap]
+    C --> E[OpenAI embeddings]
+    E --> V[(note_chunks with vectors)]
+```
 
 The worker also cuts the text into overlapping chunks and saves an embedding for each one. Stage 3 uses them. The embeddings come from the LangChain helper in `llm.py`, so notes and questions are always embedded the same way.
 

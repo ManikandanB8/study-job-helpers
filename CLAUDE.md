@@ -7,7 +7,7 @@ Two learning apps, a study helper and a job search helper, that Mani uses to lea
 Claude may write all of the code, including the AI parts (OpenAI calls, prompts, chat history, function calling and the agent loop).
 
 - Build stage by stage. Test each step and commit it with a clear message.
-- Keep `docs/` up to date: one file per stage per app, with interview questions and answers. Mani learns from these, so explain why, not only what.
+- Keep `docs/` up to date: one file per stage per app, with a Mermaid flow diagram for each step, and interview questions and answers about the current code only. Mani learns from these, so explain why, not only what.
 - The job search helper only uses data Mani pastes or uploads. Never scrape job sites, and never send an application.
 - Don't deploy anywhere unless Mani asks.
 
