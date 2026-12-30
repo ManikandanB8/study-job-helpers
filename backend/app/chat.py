@@ -3,12 +3,11 @@ from openai import OpenAI
 
 client = OpenAI()
 
-def ask(question: str) -> str:
+SYSTEM = "You are a study helper. Explain simply, with one example."
+
+def ask(history: list[dict]) -> str:
+    messages = [{"role": "system", "content": SYSTEM}] + history
     response = client.chat.completions.create(
-        model=os.environ["OPENAI_MODEL"],
-        messages=[
-            {"role": "system", "content": "You are a study helper. Explain simply, with one example."},
-            {"role": "user", "content": question},
-        ],
+        model=os.environ["OPENAI_MODEL"], messages=messages
     )
     return response.choices[0].message.content
