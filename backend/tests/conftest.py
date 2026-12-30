@@ -35,7 +35,11 @@ def clean(database, monkeypatch):
         def __getattr__(self, name):
             raise AssertionError("A test tried to call OpenAI for real")
 
+    def no_model():
+        raise AssertionError("A test tried to use the real chat model")
+
     monkeypatch.setattr(llm, "client", NoNetwork())
+    monkeypatch.setattr(llm, "chat_model", no_model)
 
 
 def fake_embed(texts):

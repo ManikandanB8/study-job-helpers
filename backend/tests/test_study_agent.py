@@ -1,60 +1,54 @@
+from typing import Annotated
+
 import pytest
 from conftest import fake_embed
-from fakes import FakeOpenAI, calls, text, tool_outputs
-from pydantic import BaseModel
+from fakes import calls, play, text, tool_outputs
+from langchain_core.tools import tool
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import Field
 
-from app import llm, notes_store, quiz
-from app.agent import Tool, ToolError, run_agent
+from app import notes_store, quiz
+from app.agent import ToolError, run_agent
 from app.db import connect
 from app.notes import NoteSummary, QuizQuestion
 
 
-class Args(BaseModel):
-    n: int
-
-
-def double(args):
-    if args.n < 0:
+@tool
+def double(n: Annotated[int, Field(description="A number")]):
+    """Doubles n"""
+    if n < 0:
         raise ToolError("n must not be negative")
-    return {"value": args.n * 2}
+    return {"value": n * 2}
 
 
-TOOL = Tool("double", "Doubles n", Args, double)
 HELLO = [{"role": "user", "content": "hi"}]
 
 
-def play(monkeypatch, *script):
-    fake = FakeOpenAI(*script)
-    monkeypatch.setattr(llm, "client", fake)
-    return fake
-
-
-def test_tool_spec_is_strict():
-    spec = TOOL.spec()
-    assert spec["name"] == "double" and spec["strict"] is True
-    assert spec["parameters"]["additionalProperties"] is False and spec["parameters"]["required"] == ["n"]
+def test_the_model_sees_docstring_and_types():
+    spec = convert_to_openai_tool(double)["function"]
+    assert spec["description"] == "Doubles n" and spec["parameters"]["required"] == ["n"]
 
 
 def test_results_go_back_in_order(monkeypatch):
     fake = play(monkeypatch, calls(("double", {"n": 1}), ("double", {"n": 5})), text("done"))
-    result = run_agent("x", HELLO, [TOOL])
+    result = run_agent("x", HELLO, [double])
     assert result.answer == "done" and [s["args"]["n"] for s in result.steps] == [1, 5]
     assert tool_outputs(fake.requests[1]) == [{"value": 2}, {"value": 10}]
 
 
 @pytest.mark.parametrize("name,args,word", [
-    ("nope", {}, "no tool"), ("double", {"n": "abc"}, "Invalid"), ("double", {"n": -1}, "negative"), ("double", "{bad", "Invalid"),
+    ("nope", {}, "not a valid tool"), ("double", {"n": "abc"}, "integer"), ("double", {}, "required"), ("double", {"n": -1}, "negative"),
 ])
 def test_errors_are_sent_to_the_model(monkeypatch, name, args, word):
     fake = play(monkeypatch, calls((name, args)), text("sorry"))
-    result = run_agent("x", HELLO, [TOOL])
+    result = run_agent("x", HELLO, [double])
     assert word in tool_outputs(fake.requests[1])[0]["error"] and result.steps[0]["ok"] is False
 
 
 def test_step_limit_forces_an_answer(monkeypatch):
     fake = play(monkeypatch, *[calls(("double", {"n": 1}))] * 2, text("best I can do"))
-    assert run_agent("x", HELLO, [TOOL], max_steps=2).answer == "best I can do"
-    assert [r["tool_choice"] for r in fake.requests] == ["auto", "auto", "none"]
+    assert run_agent("x", HELLO, [double], max_steps=2).answer == "best I can do"
+    assert [r["tool_choice"] for r in fake.requests] == [None, None, "none"]
 
 
 @pytest.fixture

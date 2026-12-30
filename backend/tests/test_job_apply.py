@@ -1,7 +1,7 @@
 import pytest
 from conftest import fake_embed
-from fakes import calls, text, tool_outputs
-from test_job_agent import job, play, writer  # noqa: F401  (fixtures)
+from fakes import calls, play, text, tool_outputs
+from test_job_agent import job, writer  # noqa: F401  (fixtures)
 from test_jobs import POST, RESUME, ai  # noqa: F401  (fixture)
 
 from app import job_apply
@@ -10,6 +10,7 @@ from app import job_apply
 @pytest.fixture(autouse=True)
 def fake_search(monkeypatch):
     monkeypatch.setattr(job_apply, "embed", fake_embed)
+    monkeypatch.setattr(job_apply, "complete", lambda instructions, facts: f"SUMMARY {facts}")
 
 
 def test_bad_draft_is_revised_with_feedback(writer):  # noqa: F811
@@ -27,14 +28,14 @@ def test_revising_stops(writer):  # noqa: F811
 def test_full_run_then_human_approval(client, monkeypatch, job, writer):  # noqa: F811
     fake = play(
         monkeypatch, calls(("search_saved_jobs", {"query": "python"})),
-        calls(("prepare_application", {"job_id": job})),  # not ranked yet: refused
-        calls(("rank_jobs", {"job_ids": [job]})),
-        calls(("prepare_application", {"job_id": job})), calls(("prepare_application", {"job_id": job})), text("Prepared 1"),
+        calls(("choose_jobs", {"job_ids": [job]})),  # not ranked yet: refused
+        calls(("compare_jobs", {"job_ids": [job]})),
+        calls(("choose_jobs", {"job_ids": [1, 2, 3, 4]})), calls(("choose_jobs", {"job_ids": [job, job]})), text("Best fit"),
     )
     run = client.post("/api/job/runs", json={"goal": "Python jobs"}).json()
-    assert run["summary"] == "Prepared 1"
+    assert "Best fit" in run["summary"] and "Kubernetes" in run["summary"] and len(run["steps"]) == 5
     outputs = tool_outputs(fake.requests[-1])
-    assert "Rank this job" in outputs[1]["error"] and "already" in outputs[4]["error"]
+    assert "Rank job" in outputs[1]["error"] and "limit" in outputs[3]["error"]
     [application] = run["applications"]
     assert application["status"] == "ready" and [d["kind"] for d in application["documents"]] == ["resume", "cover_letter"]
     assert client.get("/api/job/documents").json() == []
@@ -43,8 +44,15 @@ def test_full_run_then_human_approval(client, monkeypatch, job, writer):  # noqa
 
 def test_unfixable_application_needs_attention(client, monkeypatch, job, writer):  # noqa: F811
     writer["reviews"] = [(False, ["Led a team"])]
-    play(monkeypatch, calls(("rank_jobs", {"job_ids": [job]})), calls(("prepare_application", {"job_id": job})), text("check it"))
-    assert client.post("/api/job/runs", json={"goal": "Python jobs"}).json()["applications"][0]["status"] == "needs_attention"
+    play(monkeypatch, calls(("compare_jobs", {"job_ids": [job]})), calls(("choose_jobs", {"job_ids": [job]})), text("ok"))
+    run = client.post("/api/job/runs", json={"goal": "Python jobs"}).json()
+    assert run["applications"][0]["status"] == "needs_attention" and "Led a team" in run["summary"]
+
+
+def test_no_fitting_job_prepares_nothing(client, monkeypatch, job, writer):  # noqa: F811
+    play(monkeypatch, text("No saved job is about cooking."))
+    run = client.post("/api/job/runs", json={"goal": "Chef jobs"}).json()
+    assert run["applications"] == [] and run["summary"] == "No saved job is about cooking."
 
 
 def test_run_needs_resume_and_jobs(client):

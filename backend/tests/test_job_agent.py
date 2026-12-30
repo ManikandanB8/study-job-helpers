@@ -1,8 +1,8 @@
 import pytest
-from fakes import FakeOpenAI, calls, text, tool_outputs
+from fakes import calls, play, text, tool_outputs
 from test_jobs import POST, RESUME, ai  # noqa: F401  (fixture)
 
-from app import job_docs, llm
+from app import job_docs
 
 HELLO = {"messages": [{"role": "user", "content": "hi"}]}
 
@@ -32,12 +32,6 @@ def writer(monkeypatch):
     monkeypatch.setattr(job_docs, "complete", complete)
     monkeypatch.setattr(job_docs, "structured", structured)
     return state
-
-
-def play(monkeypatch, *script):
-    fake = FakeOpenAI(*script)
-    monkeypatch.setattr(llm, "client", fake)
-    return fake
 
 
 def test_agent_compares_and_saves_a_letter(client, monkeypatch, job, writer):

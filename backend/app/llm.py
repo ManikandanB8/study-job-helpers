@@ -3,6 +3,7 @@ import os
 from typing import TypeVar
 
 from dotenv import load_dotenv
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from openai import OpenAI
 from pydantic import BaseModel, ValidationError
 
@@ -51,11 +52,27 @@ def structured(instructions: str, text: str, shape: type[T]) -> T:
     raise AIReplyError("The AI reply wasn't in the right format")
 
 
+# ---------- LangChain versions, used from stage 3 on ----------
+
+def chat_model() -> ChatOpenAI:
+    return ChatOpenAI(
+        model=model_name(),
+        timeout=90,
+        max_retries=2,
+        # Our model supports tools together with reasoning only in the Responses API.
+        use_responses_api=True,
+        # Nothing is stored at OpenAI, so the model's reasoning travels with the messages.
+        store=False,
+        include=["reasoning.encrypted_content"],
+    )
+
+
 def embed(texts: list[str]) -> list[list[float]]:
     """Turn texts into vectors, in the same order."""
-    response = client.embeddings.create(
+    return OpenAIEmbeddings(
         model=os.environ.get("OPENAI_EMBED_MODEL") or "text-embedding-3-small",
-        input=texts,
         dimensions=EMBED_DIMENSIONS,
-    )
-    return [item.embedding for item in response.data]
+        timeout=90,
+        # Our chunks are far below the limit, so skip the local token count.
+        check_embedding_ctx_length=False,
+    ).embed_documents(texts)

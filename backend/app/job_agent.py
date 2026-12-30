@@ -1,13 +1,14 @@
 """Stage 3: a job search assistant that works on the saved jobs and resume."""
 from concurrent.futures import ThreadPoolExecutor
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from langchain_core.tools import tool
+from pydantic import Field
 
 from app import jobs
-from app.agent import AgentResult, Tool, ToolError, run_agent
+from app.agent import AgentResult, ToolError, run_agent
 from app.db import connect
 from app.job_docs import Kind, new_numbers, save_doc, write_doc
-from app.study_agent import NoArgs
 
 INSTRUCTIONS = """You are a job search assistant. You work only with the jobs and the resume the user saved.
 You can't search job sites or send applications. Say so if asked, and suggest pasting the job post.
@@ -21,16 +22,18 @@ You can't search job sites or send applications. Say so if asked, and suggest pa
 - Use plain text, no Markdown."""
 
 
-class JobIds(BaseModel):
-    job_ids: list[int] = Field(min_length=1, max_length=10)
+JobId = Annotated[int, Field(description="An id from list_jobs")]
 
 
-class JobId(BaseModel):
-    job_id: int
+@tool
+def list_jobs() -> list[dict]:
+    """List the saved jobs with their ids."""
+    return [{k: j[k] for k in ("id", "title", "company", "summary", "score")} for j in jobs.list_jobs()]
 
 
-def compare_jobs(args: JobIds) -> list[dict]:
-    """Best match first, with the reasons."""
+@tool
+def compare_jobs(job_ids: Annotated[list[int], Field(min_length=1, max_length=10)]) -> list[dict]:
+    """Score saved jobs against the resume and rank them, with matched and missing skills."""
     def one(job_id: int) -> dict:
         try:
             job = jobs.match_job(job_id)
@@ -44,38 +47,37 @@ def compare_jobs(args: JobIds) -> list[dict]:
         }
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        return sorted(pool.map(one, dict.fromkeys(args.job_ids)), key=lambda r: -r["score"])
+        return sorted(pool.map(one, dict.fromkeys(job_ids)), key=lambda r: -r["score"])
 
 
-def _writer(kind: Kind):
-    def write(args: JobId) -> dict:
-        try:
-            job, resume = jobs.get_job(args.job_id), jobs.need_resume()["content"]
-        except jobs.JobError as e:
-            raise ToolError(str(e))
-        draft = write_doc(kind, job, resume)
-        with connect() as conn:
-            doc_id = save_doc(conn, kind, draft, args.job_id)
-        invented = new_numbers(draft, resume, job["content"])
-        return {
-            "document_id": doc_id, "text": draft,
-            "warnings": [f"Check the number {n}: it is not in your resume" for n in invented],
-        }
-    return write
+def _write(kind: Kind, job_id: int) -> dict:
+    try:
+        job, resume = jobs.get_job(job_id), jobs.need_resume()["content"]
+    except jobs.JobError as e:
+        raise ToolError(str(e))
+    draft = write_doc(kind, job, resume)
+    with connect() as conn:
+        doc_id = save_doc(conn, kind, draft, job_id)
+    invented = new_numbers(draft, resume, job["content"])
+    return {
+        "document_id": doc_id, "text": draft,
+        "warnings": [f"Check the number {n}: it is not in your resume" for n in invented],
+    }
 
 
-def _list(_: NoArgs) -> list[dict]:
-    return [{k: j[k] for k in ("id", "title", "company", "summary", "score")} for j in jobs.list_jobs()]
+@tool
+def tailor_resume(job_id: JobId) -> dict:
+    """Write a version of the resume for one job."""
+    return _write("resume", job_id)
 
 
-COMPARE = "Score saved jobs against the resume and rank them, with matched and missing skills."
+@tool
+def draft_cover_letter(job_id: JobId) -> dict:
+    """Write a cover letter for one job."""
+    return _write("cover_letter", job_id)
 
-TOOLS = [
-    Tool("list_jobs", "List the saved jobs with their ids.", NoArgs, _list),
-    Tool("compare_jobs", COMPARE, JobIds, compare_jobs),
-    Tool("tailor_resume", "Write a version of the resume for one job.", JobId, _writer("resume")),
-    Tool("draft_cover_letter", "Write a cover letter for one job.", JobId, _writer("cover_letter")),
-]
+
+TOOLS = [list_jobs, compare_jobs, tailor_resume, draft_cover_letter]
 
 
 def job_agent(history: list[dict]) -> AgentResult:

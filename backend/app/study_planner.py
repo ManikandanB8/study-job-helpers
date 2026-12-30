@@ -1,25 +1,36 @@
 """Stage 4: turn a goal into a plan, then keep adjusting it to the student's answers.
 
-The agent decides WHAT to do (which topics, what to re-teach, what to quiz next).
-The code decides what is TRUE (scores, mastery, when to stop), so a model
+Built as a LangGraph graph. The agents inside the nodes decide WHAT to do (which
+topics, what to re-teach, what to quiz next). The code in the other nodes and in
+the edges decides what is TRUE (scores, mastery, when to stop), so a model
 mistake can't mark a weak topic as mastered or leave the plan stuck.
-"""
-from concurrent.futures import ThreadPoolExecutor
-from datetime import date
 
+    plan ---> save ----.
+                        >--> write_quiz (one per topic, in parallel) --> finish
+    grade --> coach ---'
+"""
+from datetime import date
+from typing import Annotated, TypedDict
+
+from langchain_core.tools import tool
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import RetryPolicy, Send
 from pydantic import BaseModel, Field
 
 from app import quiz
-from app.agent import Tool, ToolError, run_agent
+from app.agent import ToolError, run_agent
 from app.db import connect
+from app.llm import AIReplyError
 from app.notes import QuizQuestion
-from app.notes_store import list_notes, save_questions
-from app.study_agent import LIST_NOTES, SEARCH_NOTES, NoArgs
+from app.notes_store import list_notes as saved_notes
+from app.notes_store import save_questions
+from app.study_agent import list_notes, search_notes
 
 MASTERED_AT = 0.8
 MAX_ROUNDS = 5
 MAX_TOPICS = 8
 QUIZ_SIZE = 3
+MAX_PARALLEL = 4
 
 
 class PlanError(Exception):
@@ -51,20 +62,18 @@ class TopicIn(BaseModel):
     why: str
 
 
-class SavePlanArgs(BaseModel):
-    test_date: date | None = Field(description="YYYY-MM-DD, or null when the goal has no date")
-    topics: list[TopicIn] = Field(min_length=1, max_length=5)
+class PlanDraft(BaseModel):
+    test_date: date | None
+    topics: list[TopicIn]
 
 
-class ReteachArgs(BaseModel):
-    topic_id: int
-    lesson: str = Field(min_length=1)
-
-
-class PracticeArgs(BaseModel):
-    topic_id: int
-    focus: str = Field(description="The misunderstanding the questions should test")
-    count: int = Field(ge=2, le=5)
+class PlanState(TypedDict, total=False):
+    """What the nodes pass to each other. The plan itself lives in Postgres."""
+    goal: str
+    draft: PlanDraft | None
+    reply: str
+    plan_id: int
+    answers: dict[int, str]
 
 
 def _today_line() -> str:
@@ -110,7 +119,7 @@ def get_plan(plan_id: int) -> dict | None:
     return plan
 
 
-# ---------- writing ----------
+# ---------- helpers ----------
 
 def _save_topic_quiz(topic_id: int, questions: list[QuizQuestion]) -> bool:
     """Save a quiz unless the topic already has an open one."""
@@ -128,27 +137,6 @@ def _save_topic_quiz(topic_id: int, questions: list[QuizQuestion]) -> bool:
     return True
 
 
-def _fill_missing_quizzes(plan_id: int) -> None:
-    """The safety net: every unfinished topic gets a quiz, whatever the agent did."""
-    plan = get_plan(plan_id)
-    missing = [t for t in plan["topics"] if t["status"] in ("todo", "weak") and not t["open_questions"]]
-
-    def fill(topic):
-        missed = "; ".join(a["question"] for a in topic["answered"] if not a["correct"])
-        focus = f"Test the ideas behind these missed questions, with new wording: {missed}" if missed else ""
-        questions = quiz.write_quiz(topic["name"], QUIZ_SIZE, focus)
-        if questions:
-            _save_topic_quiz(topic["id"], questions)
-        else:  # the notes were deleted since the plan was made
-            with connect() as conn:
-                conn.execute("UPDATE plan_topics SET status = 'skipped' WHERE id = %s", (topic["id"],))
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(fill, missing))
-    with connect() as conn:
-        _finish_if_done(conn, plan_id)
-
-
 def _finish_if_done(conn, plan_id: int) -> str:
     """Code, not the model, decides when a plan is over."""
     left = conn.execute(
@@ -162,39 +150,48 @@ def _finish_if_done(conn, plan_id: int) -> str:
     ).fetchone()["status"]
 
 
-def create_plan(goal: str) -> dict:
-    if not any(n["status"] == "ready" for n in list_notes()):
-        raise PlanError("Upload some notes first. The plan is built from them.")
-    saved: list[SavePlanArgs] = []
+# ---------- the nodes ----------
 
-    def save_plan(args: SavePlanArgs):
-        if args.test_date and args.test_date < date.today():
+def plan_node(state: PlanState) -> PlanState:
+    """An agent reads the notes and proposes topics."""
+    drafts: list[PlanDraft] = []
+
+    @tool
+    def save_plan(
+        test_date: Annotated[date | None, Field(description="YYYY-MM-DD, or null when the goal has no date")],
+        topics: Annotated[list[TopicIn], Field(min_length=1, max_length=5)],
+    ) -> dict:
+        """Save the revision plan."""
+        if test_date and test_date < date.today():
             raise ToolError("test_date is in the past")
-        for topic in args.topics:
+        for topic in topics:
             if not quiz.search_notes(topic.name, limit=1):
                 raise ToolError(f"The notes don't cover '{topic.name}'. Choose another topic.")
-        saved[:] = [args]
+        drafts[:] = [PlanDraft(test_date=test_date, topics=topics)]
         return {"saved": True}
 
-    tools = [LIST_NOTES, SEARCH_NOTES, Tool("save_plan", "Save the revision plan.", SavePlanArgs, save_plan)]
-    result = run_agent(PLANNER, [{"role": "user", "content": f"{_today_line()}\nGoal: {goal}"}], tools)
-    if not saved:
-        raise PlanError(result.answer)
+    message = {"role": "user", "content": f"{_today_line()}\nGoal: {state['goal']}"}
+    result = run_agent(PLANNER, [message], [list_notes, search_notes, save_plan])
+    return {"draft": drafts[0] if drafts else None, "reply": result.answer}
+
+
+def save_node(state: PlanState) -> PlanState:
+    draft = state["draft"]
     with connect() as conn:
         plan_id = conn.execute(
             "INSERT INTO study_plans (goal, test_date, coach_note) VALUES (%s, %s, %s) RETURNING id",
-            (goal, saved[0].test_date, result.answer),
+            (state["goal"], draft.test_date, state["reply"]),
         ).fetchone()["id"]
-        for topic in saved[0].topics:
+        for topic in draft.topics:
             conn.execute(
                 "INSERT INTO plan_topics (plan_id, name, why) VALUES (%s, %s, %s)", (plan_id, topic.name, topic.why)
             )
-    _fill_missing_quizzes(plan_id)
-    return get_plan(plan_id)
+    return {"plan_id": plan_id}
 
 
-def submit_answers(plan_id: int, answers: dict[int, str]) -> dict:
-    """Grade a round, update mastery, then let the coach adjust the plan."""
+def grade_node(state: PlanState) -> PlanState:
+    """Grade a round and update mastery. No AI in here."""
+    plan_id, answers = state["plan_id"], state["answers"]
     with connect() as conn:
         # Lock the plan, so a double click can't be graded twice.
         plan = conn.execute("SELECT status FROM study_plans WHERE id = %s FOR UPDATE", (plan_id,)).fetchone()
@@ -234,31 +231,120 @@ def submit_answers(plan_id: int, answers: dict[int, str]) -> dict:
                 else "That was the last round. Go over the lessons for the topics still marked weak."
             )
             conn.execute("UPDATE study_plans SET coach_note = %s WHERE id = %s", (note, plan_id))
-    # The grades are saved now. If the AI fails below, next_step can be called again.
-    return next_step(plan_id)
+    # The grades are saved now. If the AI fails later, next_step can carry on from here.
+    return {}
 
 
-def next_step(plan_id: int) -> dict:
-    """Let the coach prepare the next round, if one is needed."""
-    plan = get_plan(plan_id)
-    if plan is None:
-        raise PlanError("Plan not found")
-    if not plan["needs_next_step"]:
-        return plan
-    if any(t["status"] == "weak" for t in plan["topics"]):
-        result = run_agent(
-            COACH,
-            [{"role": "user", "content": f"{_today_line()}\nGoal: {plan['goal']}\nTest date: {plan['test_date'] or 'not given'}"}],
-            _coach_tools(plan_id),
-            max_steps=10,
-        )
+def coach_node(state: PlanState) -> PlanState:
+    """An agent looks at the mistakes, re-teaches and writes the next quizzes."""
+    plan = get_plan(state["plan_id"])
+    message = f"{_today_line()}\nGoal: {plan['goal']}\nTest date: {plan['test_date'] or 'not given'}"
+    result = run_agent(COACH, [{"role": "user", "content": message}], _coach_tools(plan["id"]), max_steps=10)
+    with connect() as conn:
+        conn.execute("UPDATE study_plans SET coach_note = %s WHERE id = %s", (result.answer, plan["id"]))
+    return {}
+
+
+def write_quiz_node(topic: dict) -> PlanState:
+    """One topic. LangGraph runs this node once per topic, side by side."""
+    missed = "; ".join(a["question"] for a in topic["answered"] if not a["correct"])
+    focus = f"Test the ideas behind these missed questions, with new wording: {missed}" if missed else ""
+    questions = quiz.write_quiz(topic["name"], QUIZ_SIZE, focus)
+    if questions:
+        _save_topic_quiz(topic["id"], questions)
+    else:  # the notes were deleted since the plan was made
         with connect() as conn:
-            conn.execute("UPDATE study_plans SET coach_note = %s WHERE id = %s", (result.answer, plan_id))
-    _fill_missing_quizzes(plan_id)
+            conn.execute("UPDATE plan_topics SET status = 'skipped' WHERE id = %s", (topic["id"],))
+    return {}
+
+
+def finish_node(state: PlanState) -> PlanState:
+    with connect() as conn:
+        _finish_if_done(conn, state["plan_id"])
+    return {}
+
+
+# ---------- the edges: code decides where to go next ----------
+
+def where_to_start(state: PlanState):
+    if "plan_id" not in state:
+        return "plan"
+    return "grade" if "answers" in state else next_after_grading(state)
+
+
+def after_plan(state: PlanState):
+    return "save" if state["draft"] else END
+
+
+def missing_quizzes(state: PlanState):
+    """The safety net: every unfinished topic gets a quiz, whatever the agent did."""
+    topics = get_plan(state["plan_id"])["topics"]
+    missing = [t for t in topics if t["status"] in ("todo", "weak") and not t["open_questions"]]
+    return [Send("write_quiz", t) for t in missing] or "finish"
+
+
+def next_after_grading(state: PlanState):
+    plan = get_plan(state["plan_id"])
+    if not plan["needs_next_step"]:
+        return END
+    if any(t["status"] == "weak" for t in plan["topics"]):
+        return "coach"
+    return missing_quizzes(state)
+
+
+def build_graph():
+    # A model reply can be unusable once in a while: run the node again before giving up.
+    retry = RetryPolicy(max_attempts=2, retry_on=AIReplyError)
+    graph = StateGraph(PlanState)
+    graph.add_node("plan", plan_node, retry_policy=retry)
+    graph.add_node("save", save_node)
+    graph.add_node("grade", grade_node)
+    graph.add_node("coach", coach_node, retry_policy=retry)
+    graph.add_node("write_quiz", write_quiz_node, retry_policy=retry)
+    graph.add_node("finish", finish_node)
+    graph.add_conditional_edges(START, where_to_start, ["plan", "grade", "coach", "write_quiz", "finish", END])
+    graph.add_conditional_edges("plan", after_plan, ["save", END])
+    graph.add_conditional_edges("save", missing_quizzes, ["write_quiz", "finish"])
+    graph.add_conditional_edges("grade", next_after_grading, ["coach", "write_quiz", "finish", END])
+    graph.add_conditional_edges("coach", missing_quizzes, ["write_quiz", "finish"])
+    graph.add_edge("write_quiz", "finish")
+    graph.add_edge("finish", END)
+    return graph.compile()
+
+
+GRAPH = build_graph()
+
+
+def _run(state: PlanState) -> PlanState:
+    return GRAPH.invoke(state, {"max_concurrency": MAX_PARALLEL})
+
+
+# ---------- what the routes call ----------
+
+def create_plan(goal: str) -> dict:
+    if not any(n["status"] == "ready" for n in saved_notes()):
+        raise PlanError("Upload some notes first. The plan is built from them.")
+    result = _run({"goal": goal})
+    if "plan_id" not in result:
+        raise PlanError(result["reply"])
+    return get_plan(result["plan_id"])
+
+
+def submit_answers(plan_id: int, answers: dict[int, str]) -> dict:
+    """Grade a round, then let the graph prepare the next one."""
+    _run({"plan_id": plan_id, "answers": answers})
     return get_plan(plan_id)
 
 
-def _coach_tools(plan_id: int) -> list[Tool]:
+def next_step(plan_id: int) -> dict:
+    """Continue a plan whose next round is missing, for example after an AI failure."""
+    if get_plan(plan_id) is None:
+        raise PlanError("Plan not found")
+    _run({"plan_id": plan_id})
+    return get_plan(plan_id)
+
+
+def _coach_tools(plan_id: int) -> list:
     """Tools tied to one plan, so the model can't touch another."""
 
     def weak_topic(topic_id: int) -> dict:
@@ -267,7 +353,9 @@ def _coach_tools(plan_id: int) -> list[Tool]:
                 return topic
         raise ToolError("That is not a weak topic in this plan. Call get_progress for the ids.")
 
-    def get_progress(_):
+    @tool
+    def get_progress() -> list[dict]:
+        """Scores and wrong answers for every topic in the plan."""
         return [
             {
                 "topic_id": t["id"], "name": t["name"], "status": t["status"], "mastery": t["mastery"],
@@ -279,37 +367,41 @@ def _coach_tools(plan_id: int) -> list[Tool]:
             for t in get_plan(plan_id)["topics"]
         ]
 
-    def reteach(args: ReteachArgs):
-        weak_topic(args.topic_id)
+    @tool
+    def reteach_topic(topic_id: int, lesson: Annotated[str, Field(min_length=1)]) -> dict:
+        """Save a short lesson for a weak topic."""
+        weak_topic(topic_id)
         with connect() as conn:
-            conn.execute("UPDATE plan_topics SET lesson = %s WHERE id = %s", (args.lesson, args.topic_id))
+            conn.execute("UPDATE plan_topics SET lesson = %s WHERE id = %s", (lesson, topic_id))
         return {"saved": True}
 
-    def practice(args: PracticeArgs):
-        topic = weak_topic(args.topic_id)
-        questions = quiz.write_quiz(topic["name"], args.count, f"Focus on: {args.focus}")
+    @tool
+    def make_practice_quiz(
+        topic_id: int,
+        focus: Annotated[str, Field(description="The misunderstanding the questions should test")],
+        count: Annotated[int, Field(ge=2, le=5)],
+    ) -> dict:
+        """Create the next quiz for a weak topic."""
+        topic = weak_topic(topic_id)
+        questions = quiz.write_quiz(topic["name"], count, f"Focus on: {focus}")
         if not questions:
             raise ToolError("The notes don't cover this topic any more.")
-        if not _save_topic_quiz(args.topic_id, questions):
+        if not _save_topic_quiz(topic_id, questions):
             raise ToolError("This topic already has a new quiz.")
         return {"questions_saved": len(questions)}
 
-    def add_topic(args: TopicIn):
-        if not quiz.search_notes(args.name, limit=1):
+    @tool
+    def add_topic(name: Annotated[str, Field(min_length=1)], why: str) -> dict:
+        """Add a missing basic topic to the plan."""
+        if not quiz.search_notes(name, limit=1):
             raise ToolError("The notes don't cover this topic.")
         with connect() as conn:
             conn.execute("SELECT 1 FROM study_plans WHERE id = %s FOR UPDATE", (plan_id,))
             names = [r["name"].casefold() for r in conn.execute(
                 "SELECT name FROM plan_topics WHERE plan_id = %s", (plan_id,)).fetchall()]
-            if args.name.casefold() in names or len(names) >= MAX_TOPICS:
+            if name.casefold() in names or len(names) >= MAX_TOPICS:
                 raise ToolError("The plan already has this topic, or has enough topics.")
-            conn.execute("INSERT INTO plan_topics (plan_id, name, why) VALUES (%s, %s, %s)", (plan_id, args.name, args.why))
+            conn.execute("INSERT INTO plan_topics (plan_id, name, why) VALUES (%s, %s, %s)", (plan_id, name, why))
         return {"added": True, "note": "Its first quiz is created automatically."}
 
-    return [
-        Tool("get_progress", "Scores and wrong answers for every topic in the plan.", NoArgs, get_progress),
-        SEARCH_NOTES,
-        Tool("reteach_topic", "Save a short lesson for a weak topic.", ReteachArgs, reteach),
-        Tool("make_practice_quiz", "Create the next quiz for a weak topic.", PracticeArgs, practice),
-        Tool("add_topic", "Add a missing basic topic to the plan.", TopicIn, add_topic),
-    ]
+    return [get_progress, search_notes, reteach_topic, make_practice_quiz, add_topic]

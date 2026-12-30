@@ -1,8 +1,8 @@
 import pytest
-from fakes import FakeOpenAI, calls, text, tool_outputs
+from fakes import calls, play, text, tool_outputs
 from test_study_agent import notes  # noqa: F401  (fixture)
 
-from app import llm, quiz, study_planner
+from app import quiz, study_planner
 from app.db import connect
 from app.notes import QuizQuestion
 
@@ -13,12 +13,6 @@ def ready(notes, monkeypatch):  # noqa: F811
         quiz, "structured",
         lambda *a: quiz.QuizDraft(questions=[QuizQuestion(question=f"Q{i}", options=["right", "wrong"], answer="right") for i in range(3)]),
     )
-
-
-def play(monkeypatch, *script):
-    fake = FakeOpenAI(*script)
-    monkeypatch.setattr(llm, "client", fake)
-    return fake
 
 
 def topics(*names, day=None):
@@ -93,7 +87,7 @@ def test_lazy_agent_still_leaves_a_quiz(client, monkeypatch, ready):
 
 def test_grades_survive_an_ai_failure(client, monkeypatch, ready):
     plan = make_plan(client, monkeypatch)
-    play(monkeypatch, text(""))  # empty reply = AIReplyError
+    play(monkeypatch, text(""), text(""))  # two empty replies: the retry fails too
     assert answer(client, plan, ["compound interest"]).status_code == 502
     saved = client.get(f"/api/study/plans/{plan['id']}").json()
     assert saved["rounds"] == 1 and saved["needs_next_step"] is True
@@ -117,3 +111,9 @@ def test_plan_stops_after_the_last_round(client, monkeypatch, ready):
         conn.execute("UPDATE study_plans SET rounds = %s", (study_planner.MAX_ROUNDS - 1,))
     play(monkeypatch)
     assert answer(client, plan, ["compound interest"]).json()["status"] == "stopped"
+
+
+def test_one_bad_reply_is_retried(client, monkeypatch, ready):
+    plan = make_plan(client, monkeypatch)
+    play(monkeypatch, text(""), text("Second try"))
+    assert answer(client, plan, ["compound interest"]).json()["coach_note"] == "Second try"
