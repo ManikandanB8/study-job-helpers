@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, errorText } from '../../api'
 
 type Topic = {
@@ -21,6 +21,7 @@ export default function Plans() {
   const [picked, setPicked] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const card = useRef<HTMLElement>(null)
 
   useEffect(() => {
     api<PlanRow[]>('/api/study/plans').then(setPlans, (e) => setError(errorText(e)))
@@ -32,6 +33,8 @@ export default function Plans() {
     try {
       setPlan(await action())
       setPicked({})
+      // The coach's note is at the top, the submit button at the bottom.
+      requestAnimationFrame(() => card.current?.scrollIntoView())
     } catch (e) {
       setError(errorText(e))
       // Grades are saved even if the coach failed after them, so show the latest state.
@@ -69,7 +72,7 @@ export default function Plans() {
         ))}
       </ul>
       {plan && (
-        <article className="card">
+        <article className="card" ref={card}>
           <h2>{plan.goal}</h2>
           <p className="muted">
             {plan.test_date ? `Test date: ${plan.test_date}. ` : ''}Rounds done: {plan.rounds}
